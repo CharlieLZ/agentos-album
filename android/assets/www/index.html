@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>AgentOS相册</title>
+<style>
+:root {
+  --bg: #F8F7F4;
+  --card: #FFFFFF;
+  --ink: #1D1D1F;
+  --muted: #6E6E73;
+  --border: #E8E5DF;
+  --accent: #C83E37;
+  --accent-soft: #FDF1F0;
+  --ok: #1E8E4F;
+  --ok-soft: #ECF8F1;
+  --warn: #B86B00;
+  --warn-soft: #FFF6E6;
+  --blue: #0A66C2;
+  --radius: 18px;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body {
+  margin: 0; padding: 0; height: 100%;
+  background: var(--bg); color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+body { display: flex; flex-direction: column; overflow: hidden; }
+
+.topbar {
+  background: rgba(248, 247, 244, 0.94);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border);
+  padding: 12px 16px 10px;
+  display: flex; align-items: center; justify-content: space-between;
+  flex-shrink: 0;
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand-dot {
+  width: 32px; height: 32px; border-radius: 10px;
+  background: linear-gradient(135deg, #C83E37, #E07A47);
+  color: #fff; font-weight: 800; font-size: 16px;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 3px 10px rgba(200, 62, 55, 0.25);
+}
+.brand-title { font-size: 17px; font-weight: 700; letter-spacing: -0.2px; }
+.brand-sub { font-size: 11px; color: var(--muted); }
+.conn-pill {
+  font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 999px;
+  border: 1px solid var(--border); background: #fff; color: var(--muted);
+  display: flex; align-items: center; gap: 6px; cursor: pointer;
+}
+.conn-pill.ok { background: var(--ok-soft); color: var(--ok); border-color: #C7EAD5; }
+.conn-pill.warn { background: var(--warn-soft); color: var(--warn); border-color: #F3D9A4; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+
+.main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.page { display: none; padding: 14px 14px 24px; }
+.page.active { display: block; }
+.page-chat { display: none; height: 100%; flex-direction: column; }
+.page-chat.active { display: flex; }
+
+.card {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 15px; margin-bottom: 12px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.025);
+}
+.card-title {
+  font-size: 15px; font-weight: 700; margin: 0 0 10px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.card-sub { font-size: 12px; color: var(--muted); line-height: 1.5; }
+
+.perm-banner {
+  background: var(--warn-soft); border: 1px solid #F3D9A4;
+  border-radius: var(--radius); padding: 14px; margin-bottom: 12px;
+  display: none;
+}
+.perm-banner.show { display: block; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.chip {
+  padding: 7px 13px; border-radius: 999px; font-size: 13px; font-weight: 600;
+  border: 1px solid var(--border); background: #FAF9F6; color: var(--ink);
+  cursor: pointer; user-select: none;
+}
+.chip.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+.input-row { display: flex; gap: 8px; margin-top: 8px; }
+input[type="text"], input[type="password"] {
+  flex: 1; min-width: 0; padding: 11px 13px; font-size: 14px;
+  border: 1px solid #DDD8CF; border-radius: 12px; background: #FCFBF9; color: var(--ink);
+  outline: none;
+}
+input:focus { border-color: var(--accent); background: #fff; }
+
+.btn {
+  border: none; border-radius: 13px; padding: 12px 16px;
+  font-size: 15px; font-weight: 700; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+}
+.btn-primary {
+  width: 100%; background: var(--accent); color: #fff;
+  box-shadow: 0 6px 16px rgba(200, 62, 55, 0.24);
+}
+.btn-primary:active { transform: scale(0.99); }
+.btn-secondary {
+  background: #F1EFEA; color: var(--ink); font-size: 13px; padding: 9px 13px;
+}
+.btn-outline {
+  background: #fff; color: var(--ink); border: 1px solid var(--border);
+  font-size: 13px; padding: 9px 13px;
+}
+.btn-sm { padding: 7px 12px; font-size: 12px; border-radius: 10px; }
+
+.folder-preview {
+  margin-top: 10px; padding: 9px 11px; border-radius: 11px;
+  background: #F5F3EE; font-size: 12px; color: #4A4A4F;
+  word-break: break-all; font-family: ui-monospace, monospace;
+}
+
+.metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+.metric {
+  background: #FAF9F6; border: 1px solid var(--border); border-radius: 13px;
+  padding: 10px 8px; text-align: center;
+}
+.metric-val { font-size: 20px; font-weight: 800; color: var(--ink); }
+.metric-lbl { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+.progress-wrap {
+  height: 8px; border-radius: 999px; background: #EFECE6; overflow: hidden; margin: 10px 0 8px;
+}
+.progress-bar {
+  height: 100%; width: 0%; background: linear-gradient(90deg, #C83E37, #E68A4A);
+  border-radius: 999px; transition: width 0.3s ease;
+}
+.status-msg { font-size: 13px; color: #3A3A3F; line-height: 1.5; margin-bottom: 12px; }
+
+.switch-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 0; border-top: 1px solid #F0EDE7; font-size: 14px;
+}
+.switch-row small { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+.toggle { width: 46px; height: 26px; appearance: none; background: #D7D3CA; border-radius: 999px; position: relative; outline: none; cursor: pointer; flex-shrink: 0; }
+.toggle:checked { background: var(--ok); }
+.toggle::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px;
+  border-radius: 50%; background: #fff; transition: transform 0.2s;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.2);
+}
+.toggle:checked::after { transform: translateX(20px); }
+
+.dev-item {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 9px 10px; border-radius: 12px; background: #FAF9F6; margin-top: 8px;
+  font-size: 13px;
+}
+.dev-badge { font-weight: 700; color: var(--accent); }
+
+/* Chat / AGI Album Studio */
+.chat-header-strip {
+  padding: 9px 14px; background: #fff; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  flex-shrink: 0;
+}
+.chat-stats-txt { font-size: 12px; color: var(--muted); }
+.people-bar {
+  display: flex; gap: 10px; overflow-x: auto; padding: 8px 14px;
+  background: #FAF9F6; border-bottom: 1px solid var(--border); flex-shrink: 0;
+}
+.people-bar:empty { display: none; }
+.person-pill {
+  display: flex; align-items: center; gap: 6px; background: #fff;
+  border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px 4px 4px;
+  flex-shrink: 0; cursor: pointer; font-size: 12px; font-weight: 600;
+}
+.person-pill img { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; background: #EEE; }
+
+.chat-list {
+  flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px;
+}
+.bubble {
+  max-width: 88%; padding: 12px 14px; border-radius: 16px;
+  font-size: 14px; line-height: 1.55; white-space: pre-wrap; word-break: break-word;
+}
+.bubble.user {
+  align-self: flex-end; background: var(--accent); color: #fff;
+  border-bottom-right-radius: 4px;
+}
+.bubble.assistant {
+  align-self: flex-start; background: #fff; color: var(--ink);
+  border: 1px solid var(--border); border-bottom-left-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.03);
+}
+
+.artifact-card {
+  margin-top: 10px; padding: 12px; border-radius: 14px;
+  background: var(--accent-soft); border: 1px solid #F1C9C6;
+}
+.artifact-head { font-size: 14px; font-weight: 700; color: #8C211C; margin-bottom: 4px; }
+.artifact-desc { font-size: 12px; color: #5C4746; margin-bottom: 10px; line-height: 1.45; }
+.artifact-actions { display: flex; gap: 8px; }
+.artifact-actions .btn { flex: 1; padding: 9px 10px; font-size: 13px; }
+
+.photo-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px;
+}
+.photo-grid img {
+  width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 9px; background: #EEE;
+}
+
+.quick-prompts {
+  display: flex; gap: 8px; overflow-x: auto; padding: 8px 12px 4px;
+  background: var(--bg); flex-shrink: 0;
+}
+.q-chip {
+  flex-shrink: 0; padding: 7px 12px; border-radius: 999px;
+  background: #fff; border: 1px solid var(--border); font-size: 12px; font-weight: 600;
+  color: var(--ink); cursor: pointer;
+}
+.q-chip:active { background: var(--accent-soft); border-color: var(--accent); }
+
+.chat-composer {
+  display: flex; gap: 8px; padding: 8px 12px 10px;
+  background: #fff; border-top: 1px solid var(--border); flex-shrink: 0;
+}
+.chat-composer input { border-radius: 999px; padding: 10px 15px; }
+.chat-composer .btn { border-radius: 999px; padding: 10px 18px; background: var(--accent); color: #fff; }
+
+.tabbar {
+  display: grid; grid-template-columns: 1fr 1fr;
+  background: #FFFFFF; border-top: 1px solid var(--border);
+  padding: 6px 10px max(8px, env(safe-area-inset-bottom));
+  flex-shrink: 0;
+}
+.tab-btn {
+  border: none; background: transparent; padding: 7px 6px; border-radius: 12px;
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  font-size: 12px; font-weight: 700; color: var(--muted); cursor: pointer;
+}
+.tab-btn .ico { font-size: 20px; line-height: 1; }
+.tab-btn.active { color: var(--accent); background: var(--accent-soft); }
+
+.toast {
+  position: fixed; left: 50%; bottom: 82px; transform: translateX(-50%);
+  background: rgba(29, 29, 31, 0.92); color: #fff; padding: 9px 16px;
+  border-radius: 999px; font-size: 13px; z-index: 999; display: none;
+  max-width: 88vw; text-align: center;
+}
+.toast.show { display: block; }
+details summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); padding: 4px 0; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-dot">相</div>
+    <div>
+      <div class="brand-title">AgentOS相册</div>
+      <div class="brand-sub" id="modelSubtitle">家庭本地相册同步 & AI制片</div>
+    </div>
+  </div>
+  <button class="conn-pill warn" id="connPill" onclick="discoverMac()">
+    <span class="dot"></span><span id="connTxt">连接电脑中…</span>
+  </button>
+</header>
+
+<div class="main">
+  <!-- TAB 1: 相册同步 -->
+  <section id="tabSync" class="page active">
+    <div id="permBanner" class="perm-banner">
+      <div style="font-weight:700;color:#8A4F00;margin-bottom:6px;">需要相册读取权限</div>
+      <div class="card-sub" style="margin-bottom:10px;">授权后才能自动把手机里的全部照片同步到电脑固定相册文件夹。</div>
+      <button class="btn btn-primary" onclick="requestPerms()">一键授权相册权限</button>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>1. 给这部手机打标签</span>
+        <span style="font-size:12px;font-weight:500;color:var(--muted);" id="phoneModelBadge">检测型号中…</span>
+      </div>
+      <div class="card-sub">电脑会按「标签 + 手机型号」自动建立独立归档文件夹，家人照片互不混杂：</div>
+      <div class="chips" id="labelChips">
+        <span class="chip" onclick="pickLabel('妈妈')">妈妈</span>
+        <span class="chip" onclick="pickLabel('爸爸')">爸爸</span>
+        <span class="chip" onclick="pickLabel('爷爷')">爷爷</span>
+        <span class="chip" onclick="pickLabel('奶奶')">奶奶</span>
+        <span class="chip" onclick="pickLabel('老婆')">老婆</span>
+        <span class="chip" onclick="pickLabel('Charlie')">Charlie</span>
+        <span class="chip" onclick="pickLabel('姐姐')">姐姐</span>
+        <span class="chip" onclick="pickLabel('哥哥')">哥哥</span>
+      </div>
+      <div class="input-row">
+        <input type="text" id="labelInput" placeholder="输入自定义标签（如：妈妈的华为）" oninput="updateFolderPreview()">
+        <button class="btn btn-secondary" onclick="saveSettings(true)">保存标签</button>
+      </div>
+      <div class="folder-preview" id="folderPreview">电脑归档目录：按手机归档/...</div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>2. 一键同步全部照片到电脑</span>
+        <span style="font-size:12px;font-weight:600;color:var(--ok);" id="wifiBadge">Wi-Fi</span>
+      </div>
+      <div class="metrics">
+        <div class="metric"><div class="metric-val" id="mScanned">-</div><div class="metric-lbl">手机总照片</div></div>
+        <div class="metric"><div class="metric-val" id="mSynced" style="color:var(--ok);">0</div><div class="metric-lbl">已同步电脑</div></div>
+        <div class="metric"><div class="metric-val" id="mPending" style="color:var(--accent);">0</div><div class="metric-lbl">待同步</div></div>
+      </div>
+      <div class="progress-wrap"><div class="progress-bar" id="progressBar"></div></div>
+      <div class="status-msg" id="syncStatusMsg">连上家里 Wi-Fi 自动把所有照片同步到电脑…</div>
+      <button class="btn btn-primary" id="syncActionBtn" onclick="toggleSyncAction()">立即同步全部照片</button>
+
+      <div class="switch-row" style="margin-top:12px;">
+        <div>
+          每周固定一天连 Wi-Fi 自动同步
+          <small>首次连接点上方按钮手动同步，之后每周选定这一天连 Wi-Fi 自动省电同步</small>
+        </div>
+        <input type="checkbox" class="toggle" id="autoSyncToggle" checked onchange="saveSettings(false)">
+      </div>
+      <div class="chips" id="weekdayChips" style="margin-top:4px;">
+        <span class="chip" data-day="1" onclick="pickWeekday(1)">每周日</span>
+        <span class="chip" data-day="2" onclick="pickWeekday(2)">每周一</span>
+        <span class="chip" data-day="3" onclick="pickWeekday(3)">每周二</span>
+        <span class="chip" data-day="4" onclick="pickWeekday(4)">每周三</span>
+        <span class="chip" data-day="5" onclick="pickWeekday(5)">每周四</span>
+        <span class="chip" data-day="6" onclick="pickWeekday(6)">每周五</span>
+        <span class="chip" data-day="7" onclick="pickWeekday(7)">每周六</span>
+      </div>
+      <div class="switch-row">
+        <div>
+          同步全部图片（含微信保存与截图）
+          <small>关闭则仅同步相机 DCIM 拍摄的家庭照片</small>
+        </div>
+        <input type="checkbox" class="toggle" id="includeAllToggle" checked onchange="saveSettings(false)">
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>3. 电脑家庭相册库状态</span>
+        <button class="btn btn-outline btn-sm" onclick="refreshMacStatus()">刷新</button>
+      </div>
+      <div class="card-sub" id="macArchivePath">电脑固定文件夹：等待连接 Mac…</div>
+      <div id="macDevicesList"></div>
+    </div>
+
+    <div class="card">
+      <details>
+        <summary>高级连接设置（一般无需修改，支持自动搜电脑）</summary>
+        <div style="margin-top:10px;">
+          <div class="card-sub" style="margin-bottom:6px;">Mac 局域网地址（换路由器点「自动搜电脑」即可）：</div>
+          <div class="input-row">
+            <input type="text" id="serverUrlInput" placeholder="http://192.168.x.x:8793">
+            <button class="btn btn-secondary" onclick="discoverMac()">自动搜电脑</button>
+          </div>
+          <div class="card-sub" style="margin:10px 0 6px;">家庭配对口令：</div>
+          <div class="input-row">
+            <input type="text" id="tokenInput" placeholder="agentos-family-2026">
+            <button class="btn btn-secondary" onclick="saveSettings(true)">保存</button>
+          </div>
+          <div style="margin-top:12px;display:flex;gap:8px;">
+            <button class="btn btn-outline btn-sm" onclick="resetLedger()">重新扫描全部照片</button>
+          </div>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <!-- TAB 2: 制作相册 (AGI对话) -->
+  <section id="tabAlbum" class="page-chat">
+    <div class="chat-header-strip">
+      <div class="chat-stats-txt" id="agiHeaderStats">Mac 本地 AI 视觉引擎就绪 · 零云端上传</div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn btn-outline btn-sm" onclick="runVisionScan()">AI 识人识图</button>
+        <button class="btn btn-outline btn-sm" onclick="showCreationsModal()">成品库</button>
+      </div>
+    </div>
+    <div class="people-bar" id="peopleBar"></div>
+
+    <div class="chat-list" id="chatList"></div>
+
+    <div class="quick-prompts">
+      <span class="q-chip" onclick="sendQuick('帮我做一个2026春节家庭团圆PDF相册')">🧧 2026春节团圆PDF</span>
+      <span class="q-chip" onclick="sendQuick('把精选照片做成家庭回忆短视频')">🎬 回忆短视频MP4</span>
+      <span class="q-chip" onclick="sendQuick('精选最清晰的9张做朋友圈九宫格拼图')">🖼️ 九宫格拼图</span>
+      <span class="q-chip" onclick="sendQuick('识别所有照片里的人物和场景')">👨‍👩‍👧 识别人物场景</span>
+      <span class="q-chip" onclick="sendQuick('做一个互动网页相册')">🌐 互动网页相册</span>
+      <span class="q-chip" onclick="sendQuick('看看识别出了哪些人物')">👤 家人名单</span>
+    </div>
+
+    <div class="chat-composer">
+      <input type="text" id="chatInput" placeholder="告诉 AGI 你想做什么相册（如：用妈妈的照片做拍立得相册）" onkeydown="if(event.key==='Enter')sendChat()">
+      <button class="btn" id="sendBtn" onclick="sendChat()">发送</button>
+    </div>
+  </section>
+</div>
+
+<nav class="tabbar">
+  <button class="tab-btn active" id="navSync" onclick="switchTab('sync')">
+    <span class="ico">📲</span><span>相册同步</span>
+  </button>
+  <button class="tab-btn" id="navAlbum" onclick="switchTab('album')">
+    <span class="ico">✨</span><span>制作相册</span>
+  </button>
+</nav>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const bridge = window.AgentOSAlbum || null;
+let localState = null;
+let macStats = null;
+let chatLoaded = false;
+let chatSending = false;
+let cbCounter = 0;
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+function makeCb(fn) {
+  const name = '_cb_' + (++cbCounter);
+  window[name] = (data) => {
+    delete window[name];
+    fn(data);
+  };
+  return name;
+}
+
+function switchTab(tab) {
+  const isSync = tab === 'sync';
+  document.getElementById('tabSync').classList.toggle('active', isSync);
+  document.getElementById('tabAlbum').classList.toggle('active', !isSync);
+  document.getElementById('navSync').classList.toggle('active', isSync);
+  document.getElementById('navAlbum').classList.toggle('active', !isSync);
+  if (!isSync) {
+    refreshMacStatus();
+    if (!chatLoaded) loadChatHistory();
+  }
+}
+
+function safeSeg(s) {
+  return (s || '').trim().replace(/[\\/:*?"<>|\s]+/g, '_').replace(/^_+|_+$/g, '') || '家人手机';
+}
+
+function updateFolderPreview() {
+  const label = document.getElementById('labelInput').value.trim() || '家人手机';
+  const model = (localState && localState.prefs && localState.prefs.deviceModel) || 'Android';
+  const folder = safeSeg(label) === safeSeg(model) ? safeSeg(model) : `${safeSeg(label)}__${safeSeg(model)}`;
+  document.getElementById('folderPreview').textContent = `电脑固定归档路径：按手机归档/${folder}/YYYY/YYYY-MM/`;
+  document.querySelectorAll('#labelChips .chip').forEach(c => {
+    c.classList.toggle('active', c.textContent === label);
+  });
+}
+
+function pickLabel(lbl) {
+  document.getElementById('labelInput').value = lbl;
+  updateFolderPreview();
+  saveSettings(true);
+}
+
+let selectedWeekday = 1;
+
+function pickWeekday(day) {
+  selectedWeekday = day;
+  renderWeekdayChips();
+  saveSettings(true);
+}
+
+function renderWeekdayChips() {
+  document.querySelectorAll('#weekdayChips .chip').forEach(c => {
+    c.classList.toggle('active', Number(c.getAttribute('data-day')) === selectedWeekday);
+  });
+}
+
+function saveSettings(showMsg) {
+  if (!bridge) return;
+  const label = document.getElementById('labelInput').value.trim();
+  const url = document.getElementById('serverUrlInput').value.trim();
+  const token = document.getElementById('tokenInput').value.trim();
+  const autoSync = document.getElementById('autoSyncToggle').checked;
+  const includeAll = document.getElementById('includeAllToggle').checked;
+  bridge.saveConfig(label, url, token, autoSync, includeAll, selectedWeekday);
+  if (showMsg) toast('已保存设置并同步到电脑');
+  setTimeout(refreshAll, 500);
+}
+
+function requestPerms() {
+  if (bridge) bridge.requestPermissionsNow();
+}
+
+function discoverMac() {
+  if (!bridge) return;
+  document.getElementById('connTxt').textContent = '搜索电脑中…';
+  bridge.discoverMacAsync(makeCb((res) => {
+    if (res && res.ok) {
+      document.getElementById('serverUrlInput').value = res.url || '';
+      toast('已自动发现电脑：' + (res.host || res.url));
+      refreshAll();
+    } else {
+      toast((res && res.error) || '未搜到电脑，请确认与 Mac 连在同一 Wi-Fi');
+      pollLocalState();
+    }
+  }));
+}
+
+function toggleSyncAction() {
+  if (!bridge) return;
+  if (localState && localState.syncing) {
+    bridge.stopSync();
+    toast('正在暂停同步…');
+  } else {
+    bridge.startSync();
+    toast('开始同步全部照片到电脑');
+  }
+  setTimeout(pollLocalState, 300);
+}
+
+function resetLedger() {
+  if (!bridge) return;
+  bridge.resetLocalLedger();
+  toast('已重置本机扫描记录，可点立即同步重新核对全部照片（电脑端仍会自动去重）');
+}
+
+function pollLocalState() {
+  if (!bridge) return;
+  try {
+    const st = JSON.parse(bridge.getLocalState());
+    const firstLoad = !localState;
+    localState = st;
+
+    document.getElementById('permBanner').classList.toggle('show', !st.hasPermission);
+    const pill = document.getElementById('connPill');
+    if (st.macReachable) {
+      pill.className = 'conn-pill ok';
+      document.getElementById('connTxt').textContent = '已连 Mac';
+    } else {
+      pill.className = 'conn-pill warn';
+      document.getElementById('connTxt').textContent = '点此搜电脑';
+    }
+
+    const prefs = st.prefs || {};
+    document.getElementById('phoneModelBadge').textContent = prefs.deviceModel || 'Android';
+    document.getElementById('modelSubtitle').textContent = `${prefs.deviceLabel || '未设标签'} · ${prefs.deviceModel || ''}`;
+    if (firstLoad) {
+      document.getElementById('labelInput').value = prefs.deviceLabel || '';
+      document.getElementById('serverUrlInput').value = prefs.serverUrl || '';
+      document.getElementById('tokenInput').value = prefs.token || '';
+      document.getElementById('autoSyncToggle').checked = !!prefs.autoSync;
+      document.getElementById('includeAllToggle').checked = !!prefs.includeAllFolders;
+      selectedWeekday = Number(prefs.weeklySyncDay || 1);
+      renderWeekdayChips();
+      updateFolderPreview();
+    }
+
+    document.getElementById('wifiBadge').textContent = st.onWifi ? 'Wi-Fi 已连（零流量）' : '非 Wi-Fi';
+    document.getElementById('mScanned').textContent = st.scannedTotal > 0 ? st.scannedTotal : '-';
+    document.getElementById('mSynced').textContent = st.ledgerCount || 0;
+    document.getElementById('mPending').textContent = st.pendingRemaining || 0;
+    document.getElementById('syncStatusMsg').textContent = st.statusMessage || '';
+
+    const total = Math.max(st.scannedTotal || 0, (st.ledgerCount || 0) + (st.pendingRemaining || 0));
+    const pct = total > 0 ? Math.min(100, Math.round(((st.ledgerCount || 0) / total) * 100)) : 0;
+    document.getElementById('progressBar').style.width = pct + '%';
+
+    const btn = document.getElementById('syncActionBtn');
+    btn.textContent = st.syncing ? '暂停同步（已传 ' + st.syncedThisRun + ' 张）' : '立即同步全部照片';
+  } catch (e) {}
+}
+
+function refreshMacStatus() {
+  if (!bridge) return;
+  bridge.fetchMacStatusAsync(makeCb((res) => {
+    if (!res || !res.ok || !res.stats) return;
+    macStats = res.stats;
+    document.getElementById('macArchivePath').textContent =
+      `电脑固定文件夹：${macStats.archiveRoot}（共 ${macStats.totalPhotos} 张 · ${macStats.totalMb} MB）`;
+
+    const devBox = document.getElementById('macDevicesList');
+    const devs = macStats.devices || [];
+    if (devs.length === 0) {
+      devBox.innerHTML = '<div class="card-sub" style="margin-top:8px;">还没有手机同步过来，点上方「立即同步全部照片」开始吧！</div>';
+    } else {
+      devBox.innerHTML = devs.map(d =>
+        `<div class="dev-item"><div><span class="dev-badge">${esc(d.deviceLabel)}</span> <span style="color:var(--muted);font-size:12px;">(${esc(d.deviceModel)})</span><div style="font-size:11px;color:var(--muted);">文件夹：${esc(d.folderName)}</div></div><strong>${d.photoCount} 张</strong></div>`
+      ).join('');
+    }
+
+    document.getElementById('agiHeaderStats').textContent =
+      `电脑已存 ${macStats.totalPhotos} 张 · AI识别 ${macStats.analyzedPhotos} 张 · ${(macStats.people || []).length} 位人物`;
+    renderPeopleBar(macStats.people || []);
+  }));
+}
+
+function mediaUrl(path) {
+  const base = (localState && localState.activeUrl) ? localState.activeUrl.replace(/\/+$/, '') : '';
+  const tok = (localState && localState.prefs && localState.prefs.token) ? encodeURIComponent(localState.prefs.token) : '';
+  const sep = path.includes('?') ? '&' : '?';
+  return base + path + sep + 'token=' + tok;
+}
+
+function renderPeopleBar(people) {
+  const bar = document.getElementById('peopleBar');
+  if (!people || !people.length) {
+    bar.innerHTML = '';
+    return;
+  }
+  bar.innerHTML = people.slice(0, 12).map(p => {
+    const img = p.avatarUrl ? `<img src="${mediaUrl(p.avatarUrl)}" alt="">` : '<span>👤</span>';
+    return `<div class="person-pill" onclick="tapPerson('${escAttr(p.name)}')">${img}<span>${esc(p.name)} (${p.faceCount})</span></div>`;
+  }).join('');
+}
+
+function tapPerson(name) {
+  const input = document.getElementById('chatInput');
+  if (/^人物\d+$/.test(name)) {
+    input.value = `把${name}命名为`;
+    input.focus();
+    toast('输入家人名字后点发送，如：把' + name + '命名为妈妈');
+  } else {
+    sendQuick(`用${name}的照片制作一本温情PDF相册`);
+  }
+}
+
+function loadChatHistory() {
+  if (!bridge) return;
+  bridge.fetchChatHistoryAsync(makeCb((res) => {
+    chatLoaded = true;
+    const list = document.getElementById('chatList');
+    list.innerHTML = '';
+    const msgs = (res && res.ok && res.messages && res.messages.length) ? res.messages : [{
+      role: 'assistant',
+      content: '你好！我是 AgentOS 相册制作 AGI ✨\n\n所有手机照片同步到你的 Mac 本地后，我可以调用本地开源人物识别 & 图片识别引擎帮你：\n• 自动识别家人面孔与场景（零云端上传）\n• 一键制作 2026 春节团圆 PDF 打印相册\n• 一键合成 1080p 家庭回忆短视频 MP4\n• 一键排版朋友圈九宫格拼图 & 互动网页相册\n\n直接点下方快捷按钮，或打字告诉我你想做什么相册！',
+      meta: {}
+    }];
+    msgs.forEach(appendBubble);
+    scrollChatBottom();
+  }));
+}
+
+function appendBubble(m) {
+  const list = document.getElementById('chatList');
+  const div = document.createElement('div');
+  div.className = 'bubble ' + (m.role === 'user' ? 'user' : 'assistant');
+  div.textContent = m.content || '';
+
+  const meta = m.meta || {};
+  if (meta.photos && meta.photos.length) {
+    const grid = document.createElement('div');
+    grid.className = 'photo-grid';
+    meta.photos.slice(0, 9).forEach(p => {
+      const img = document.createElement('img');
+      img.src = mediaUrl(p.thumbUrl);
+      grid.appendChild(img);
+    });
+    div.appendChild(grid);
+  }
+  if (meta.creation) {
+    div.appendChild(buildCreationCard(meta.creation));
+  }
+  list.appendChild(div);
+}
+
+function buildCreationCard(c) {
+  const card = document.createElement('div');
+  card.className = 'artifact-card';
+  const badge = c.kind === 'pdf' ? '📕 PDF相册' : c.kind === 'video' ? '🎬 回忆短视频' : c.kind === 'image' ? '🖼️ 高清拼图' : '🌐 互动网页';
+  card.innerHTML = `
+    <div class="artifact-head">${badge} · ${esc(c.title)}</div>
+    <div class="artifact-desc">${esc(c.summary)}<br>大小：${c.sizeMb} MB · ${esc(c.filename)}</div>
+    <div class="artifact-actions">
+      <button class="btn btn-primary" onclick="downloadCreation('${escAttr(c.relFile)}','${escAttr(c.filename)}','${escAttr(c.kind)}',true)">预览打开</button>
+      <button class="btn btn-outline" onclick="downloadCreation('${escAttr(c.relFile)}','${escAttr(c.filename)}','${escAttr(c.kind)}',false)">保存到手机</button>
+    </div>`;
+  return card;
+}
+
+function downloadCreation(relFile, filename, kind, openAfter) {
+  if (!bridge) return;
+  toast(openAfter ? '正在从电脑拉取并打开…' : '正在保存到手机…');
+  bridge.downloadCreationAsync(relFile, filename, kind, openAfter, makeCb((res) => {
+    if (res && res.ok) {
+      toast('已保存：' + (res.savedLocation || filename));
+    } else {
+      toast('失败：' + ((res && res.error) || '未知错误'));
+    }
+  }));
+}
+
+function showCreationsModal() {
+  refreshMacStatus();
+  const list = document.getElementById('chatList');
+  const creations = (macStats && macStats.creations) || [];
+  const div = document.createElement('div');
+  div.className = 'bubble assistant';
+  if (!creations.length) {
+    div.textContent = '电脑成品库暂时还是空的，点下面「🧧 2026春节团圆PDF」马上生成第一本吧！';
+  } else {
+    div.textContent = `电脑已保存的 AI 相册成品（共 ${creations.length} 份）：`;
+    creations.slice(0, 8).forEach(c => div.appendChild(buildCreationCard(c)));
+  }
+  list.appendChild(div);
+  scrollChatBottom();
+}
+
+function runVisionScan() {
+  sendQuick('识别所有照片里的人物和场景');
+}
+
+function sendQuick(text) {
+  document.getElementById('chatInput').value = text;
+  sendChat();
+}
+
+function sendChat() {
+  if (!bridge || chatSending) return;
+  const input = document.getElementById('chatInput');
+  const msg = input.value.trim();
+  if (!msg) return;
+  input.value = '';
+  chatSending = true;
+  document.getElementById('sendBtn').textContent = '制作中…';
+
+  appendBubble({ role: 'user', content: msg, meta: {} });
+  const thinking = document.createElement('div');
+  thinking.className = 'bubble assistant';
+  thinking.textContent = '正在调用 Mac 本地视觉引擎与 AI 相册制作模块处理中，请稍候…';
+  document.getElementById('chatList').appendChild(thinking);
+  scrollChatBottom();
+
+  bridge.sendAgiChatAsync(msg, makeCb((res) => {
+    chatSending = false;
+    document.getElementById('sendBtn').textContent = '发送';
+    thinking.remove();
+    if (res && res.ok) {
+      appendBubble({ role: 'assistant', content: res.reply, meta: res.meta || {} });
+      if (res.stats) {
+        macStats = res.stats;
+        renderPeopleBar(macStats.people || []);
+        document.getElementById('agiHeaderStats').textContent =
+          `电脑已存 ${macStats.totalPhotos} 张 · AI识别 ${macStats.analyzedPhotos} 张 · ${(macStats.people || []).length} 位人物`;
+      }
+    } else {
+      appendBubble({ role: 'assistant', content: '执行失败：' + ((res && res.error) || '请确认手机已连接 Mac 电脑'), meta: {} });
+    }
+    scrollChatBottom();
+  }));
+}
+
+function scrollChatBottom() {
+  const list = document.getElementById('chatList');
+  list.scrollTop = list.scrollHeight;
+}
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+function escAttr(s) {
+  return String(s || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+function refreshAll() {
+  pollLocalState();
+  refreshMacStatus();
+}
+
+window.onNativeRefresh = refreshAll;
+refreshAll();
+setInterval(pollLocalState, 1600);
+setInterval(refreshMacStatus, 15000);
+</script>
+</body>
+</html>

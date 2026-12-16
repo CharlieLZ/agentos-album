@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Family LAN Wi-Fi photo sync works across any home router subnet (192.168.*, 10.*, 172.16-31.*) -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
