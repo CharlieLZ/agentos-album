@@ -23,6 +23,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+from editorial_book import EDITORIAL_THEMES, build_editorial_book, find_weasyprint_bin, resolve_editorial_style
 from photo_store import AlbumStore, sanitize_filename
 
 CST = timezone(timedelta(hours=8))
@@ -82,9 +83,9 @@ THEMES: dict[str, dict[str, Any]] = {
 
 def load_cn_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = [
-        "/System/Library/Fonts/PingFang.ttc",
-        "/System/Library/Fonts/STHeiti Medium.ttc",
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
         "/Library/Fonts/Arial Unicode.ttf",
     ]
     for path in candidates:
@@ -121,12 +122,65 @@ def build_pdf_album(
     title: str = "家庭团圆记忆相册",
     subtitle: str = "",
     style: str = "spring",
+    engine: str = "auto",
 ) -> dict[str, Any]:
     if not photos:
         return {"ok": False, "error": "没有找到符合条件的照片，请先在「相册同步」页把手机照片同步到电脑"}
 
-    theme = THEMES.get(style, THEMES["spring"])
     ordered = sorted(photos, key=lambda p: str(p.get("takenAt") or ""))[:60]
+    stamp = datetime.now(CST).strftime("%Y%m%d_%H%M%S")
+    safe_title = sanitize_filename(title, "家庭相册")[:28]
+    pdf_path = store.pdf_dir / f"{safe_title}_{stamp}.pdf"
+
+    # v2.0 Upgrade: Prefer WeasyPrint zero-crop editorial magazine engine when available
+    if engine in ("auto", "editorial") and find_weasyprint_bin():
+        try:
+            ed_style = resolve_editorial_style(style)
+            ed_photos: list[dict[str, Any]] = []
+            best_sha = _pick_hero(ordered).get("sha")
+            for p in ordered:
+                cp = dict(p)
+                if p.get("sha") == best_sha or float(p.get("qualityScore") or 0.0) >= 0.72:
+                    cp.setdefault("tier", "S")
+                else:
+                    cp.setdefault("tier", "A")
+                if not cp.get("peopleLabels"):
+                    tags = cp.get("tagsZh") or []
+                    dev = str(cp.get("deviceLabel") or "").strip()
+                    cp["peopleLabels"] = tags[:2] or ([dev] if dev else [])
+                ed_photos.append(cp)
+
+            ed_res = build_editorial_book(
+                photos=ed_photos,
+                out_print_pdf=str(pdf_path),
+                out_mobile_pdf=None,
+                title=title,
+                subtitle=subtitle,
+                style=ed_style,
+            )
+            if ed_res.get("ok") and pdf_path.exists():
+                ed_theme_name = EDITORIAL_THEMES[ed_style]["name"]
+                creation = store.record_creation(
+                    creation_id=f"pdf_{uuid.uuid4().hex[:10]}",
+                    kind="pdf",
+                    title=title,
+                    style=ed_theme_name,
+                    file_path=pdf_path,
+                    photo_count=len(ordered),
+                    summary=f"A4 零裁剪杂志画册 PDF（共 {ed_res['pages']} 页，收录 {len(ordered)} 张照片，{ed_theme_name}）",
+                )
+                return {"ok": True, "creation": creation, "engine": "editorial"}
+        except Exception:
+            if engine == "editorial":
+                raise
+
+    legacy_map = {
+        "crimson_archive": "spring",
+        "kinfolk_linen": "magazine",
+        "nordic_sage": "minimal",
+        "sunlit_apricot": "polaroid",
+    }
+    theme = THEMES.get(legacy_map.get(style, style), THEMES["spring"])
     hero_item = _pick_hero(ordered)
 
     W, H = 1240, 1754  # A4 @ 150 DPI
@@ -209,9 +263,6 @@ def build_pdf_album(
 
         pages.append(page)
 
-    stamp = datetime.now(CST).strftime("%Y%m%d_%H%M%S")
-    safe_title = sanitize_filename(title, "家庭相册")[:28]
-    pdf_path = store.pdf_dir / f"{safe_title}_{stamp}.pdf"
     tmp_path = pdf_path.with_suffix(".tmp.pdf")
     pages[0].save(str(tmp_path), "PDF", resolution=150.0, save_all=True, append_images=pages[1:])
     tmp_path.replace(pdf_path)
@@ -225,7 +276,7 @@ def build_pdf_album(
         photo_count=len(ordered),
         summary=f"A4 打印级 PDF 相册（共 {len(pages)} 页，收录 {len(ordered)} 张照片，{theme['name']}）",
     )
-    return {"ok": True, "creation": creation}
+    return {"ok": True, "creation": creation, "engine": "pil"}
 
 
 def build_collage(

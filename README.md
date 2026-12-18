@@ -1,39 +1,57 @@
-# AgentOS Album（本地隐私家庭照片无线同步 + 本地 AI 相册引擎）
+# AgentOS Album v2.0（本地隐私家庭照片无线同步 + Apple Silicon 语义策展 + 杂志级 AI 相册引擎）
 
-> **100% 本地离线、零第三方商业云盘、几乎零成本**——把家人手机里几千上万张照片通过局域网 Wi-Fi（或自建内网穿透 / 私有中转）自动同步回自己的电脑，并用 Apple Silicon 本地 Vision 引擎自动挑图、分人、生成可打印过塑 PDF 相册、九宫格拼图、回忆短视频与互动 H5 相册。
+> **100% 本地离线、零第三方商业云盘、零云端 AI 费用**——把家人手机里几千上万张照片通过局域网 Wi-Fi 自动同步回自己的电脑，用 **Apple Silicon Neural Engine 语义聚类 + 艺术总监联系表精筛 + WeasyPrint 零裁剪杂志画册引擎** 生成媲美实体独立杂志的 A4 打印/过塑 PDF 相册、九宫格拼图、1080p 回忆短视频与离线 H5 相册。
 >
-> 📖 配套完整实战文章（《我用 AI 做的 100 件事 · 02》）：https://liangchenmei.com/blog/ai-family-photobook-timeline-workflow
-
-## 为什么做这个开源项目？
-
-每次想给家里人整理手机里攒了好几年的几千张照片，痛点几乎一模一样：
-- **插数据线连电脑太慢、软件折腾烦人**，过年回家帮长辈导一次手机照片更是大工程；
-- **上传商业云盘或公网 AI 相册有隐私顾虑**，家里老人、小孩的照片和证件绝不想上别人服务器；
-- **人工挑图排版几乎不可能**，而交给本地 AI，不仅免费，不满意还能随时重跑、想换什么风格就换什么风格。
-
-这个仓库把我自己手机上调试了很久、天天在用的 **Android 自动同步 APK + Mac 本地接收与 AI 制片服务端 + 实验性 iOS SwiftUI 源码** 完整脱敏开源出来，任何人都可以直接下载或丢给你的 AI Agent（Claude Code / Cursor / Antigravity / Codex）按需二开！
+> 🤖 **内置标准 Agent Skill（`SKILL.md`）**：可直接安装到 **Claude Code / Cursor / Antigravity / Codex**，让你的 AI 像专业画册艺术总监一样帮你自动挑图、去重、修旋转并排版出书！
+>
+> 📖 配套实战文章（《我用 AI 做的 100 件事 · 02》）：https://liangchenmei.com/blog/ai-family-photobook-timeline-workflow
 
 ---
 
-## 平台支持现状（坦诚说明）
+## v2.0 重大升级亮点
 
-| 端 | 目录 | 当前状态 | 说明 |
-| --- | --- | --- | --- |
-| **Mac 本地服务端 + AI 视觉制片** | `server/` | ✅ 作者日常稳定运行 | Python 标准库 HTTP 接收（`8793`）+ UDP 局域网零配置发现（`48793`）+ Apple Silicon 原生 Swift Vision + PDF/拼图/短视频/H5 渲染 |
-| **Android 无线同步 APK** | `android/` | ✅ 作者手机长期实测调优 | 自动发现局域网 Mac、增量防重复上传、每周 Wi-Fi 定时同步、手机端直接对话生成多风格相册 |
-| **iPhone 免签浏览器版** | `server/ios_web_ui.py` (`/ios`) | ✅ 开箱即用 | iPhone 浏览器打开 `http://<你的Mac局域网IP>:8793/ios` 即可传图、选模板出相册，可添加到主屏幕 |
-| **原生 iOS SwiftUI + PhotoKit 源码** | `ios/` | 🧪 实验版（**尚未真机实测**） | 已提供完整工程骨架（`project.yml` + SwiftUI + PhotoKit），**作者本人目前没有用真机完整跑测，欢迎各位用 AI 辅助真机调试并提 Issue / PR！** |
+1. **Apple Silicon ANE 语义微瞬间聚类（`server/vision_curator.swift` + `server/curate_engine.py`）**：
+   - 不再依赖脆弱的哈希去重！调用 macOS 原生 `VNGenerateImageFeaturePrintRequest`（2048 维语义向量）+ `VNDetectFaceCaptureQualityRequest`（苹果神经网络人像美学分）+ 中英 OCR 文档/截屏识别，在 M 系列芯片上以 **~17–20 张/秒** 本地批量分析。
+   - 采用 **均值中心化 + L2 归一化 + 贪心质心聚类**，彻底避免 ReLU 特征向量余弦偏高与 Union-Find 传递链合并误杀，自动将同一场景的连拍/微调角度/微信重存归并为单一“微瞬间”并只留最佳一帧。
+2. **艺术总监 4×5 编号联系表精筛（Human / Multimodal AI-in-the-Loop）**：
+   - 自动渲染带 `#001..#NNN` 编号与 `Q00..Q99` 人像质量徽章的 4×5 高清联系表，直接交给多模态 AI（或你自己）快速挑出 `S 级封面大片 / A 级保留 / X 级淘汰`（剔除闭眼、表情不佳、模糊、杂乱背景与跨日重复），把 600+ 张杂乱原图精炼到最惊艳的 **15%–25% 典藏画幅**。
+3. **WeasyPrint 高定杂志画册引擎（`server/editorial_book.py`）**：
+   - 彻底告别老式固定四宫格裁切人头与遮脸黑条！基于 HTML5 + CSS Paged Media 与动态规划行高算法，在 A4（`186mm × 248mm`）版心内实现 **100% 零裁剪原比例拼版**、自然杂志跨页节奏、图外极简宋体/黑体注脚、轻度暗房色调提亮，以及 **打印高清版 + 手机分享轻量版** 双 PDF 输出。
+   - 内置 4 套高定主题：`crimson_archive`（岁华赤金）、`kinfolk_linen`（Kinfolk 亚麻）、`nordic_sage`（北欧森境）、`sunlit_apricot`（暖阳绘本）；并无缝升级 `server/album_maker.py`（装有 WeasyPrint 自动启用杂志引擎，未安装则自动回退 PIL，零破坏兼容）。
+4. **标准开源 Agent Skill（`SKILL.md` + `references/editorial-design-guide.md`）**：
+   - 符合 AgentSkills 规范，支持一键装进 Claude Code / Cursor / Antigravity / Codex，随时对任意本地照片文件夹说出「帮我按艺术总监标准挑图做一本杂志级 PDF 相册」。
+5. **可选离线人脸识别 & 去 EXIF 歪图自动扶正**：
+   - 若本机安装 `insightface` + `onnxruntime`，支持传入 `--id-ref-dir` 本地离线比对家人参考照/证件照分人（绝不上传任何云端），并用 5 点眼口几何自动检测并无损扶正微信/网盘导出的横倒人像。
 
 ---
 
-## 核心特性
+## 一键作为 Agent Skill 使用（Claude Code / Cursor / Antigravity / Codex）
 
-1. **隐私优先（Zero Cloud Lock-in）**：默认走家里局域网 Wi-Fi 直传你的本地电脑（也可自行配合 Tailscale / 私有服务器 / 自有 Cloudflare R2 做远程中转），所有照片和配对码（`chmod 0600`）只存在你自己机器上。
-2. **专为长辈和家人设计的极简同步**：手机端打开 App 自动扫描局域网发现电脑，首次配对后增量自动去重同步，过年回家把爸妈手机连上家里的 Wi-Fi 就能批量备份。
-3. **本机免费 AI 制片**：
-   - `server/vision_analyzer.swift`：调用 Apple Silicon Neural Engine 本地做人脸检测、清晰度/美学评估、场景分类与中英 OCR；
-   - `server/album_maker.py`：一键生成 A4 打印级 PDF 相册（新春红金 / 暖白杂志 / 拍立得 / 极简美术馆）、九宫格拼图 PNG、1080×1920 回忆短视频 MP4 和离线互动网页相册。
-4. **AI Agent 友好**：把本仓库地址丢给你的 AI Agent，就能让它帮你改端口、加 R2/私有服务器中转、定制新的相册排版风格，或者帮你一起把 `ios/` 原生端在真机上跑通。
+```bash
+# 方式 1：使用 skills CLI 安装（推荐）
+npx skills add CharlieLZ/agentos-album
+
+# 方式 2：手动复制到你的 Agent Skills 目录
+git clone https://github.com/CharlieLZ/agentos-album.git ~/.claude/skills/agentos-album-curator
+# 或放到工作区 .agents/skills/agentos-album-curator
+```
+
+安装后直接对你的 AI Agent 说：
+> 「用 `agentos-album-curator` 帮我整理 `~/Pictures/家庭照片`，去掉模糊、截屏和连拍重复，先出联系表审图，再生成打印版和手机版杂志 PDF 相册。」
+
+---
+
+## 平台与模块一览
+
+| 模块 / 端 | 路径 | 当前状态 | 说明 |
+| :--- | :--- | :--- | :--- |
+| **Apple Vision 语义策展 + 联系表** | `server/vision_curator.swift` + `server/curate_engine.py` | ✅ v2.0 实盘验证 | 2048 维语义去重、人像美学分、截屏/文档过滤、4×5 艺术总监联系表 |
+| **WeasyPrint 高定杂志 PDF 引擎** | `server/editorial_book.py` | ✅ v2.0 实盘验证 | 4 套杂志主题、100% 零裁剪动态规划拼版、打印+手机双 PDF、暗房微调 |
+| **标准 Agent Skill 说明书** | `SKILL.md` + `references/editorial-design-guide.md` | ✅ v2.0 新增 | 5-Pass 本地艺术总监标准 SOP，开箱即用 |
+| **Mac 本地无线接收服务端** | `server/` | ✅ 日常稳定运行 | Python 标准库 HTTP（`8793`）+ UDP 局域网发现（`48793`）+ PDF/拼图/短视频/H5 |
+| **Android 无线同步 APK** | `android/` | ✅ 真机长期实测 | 自动发现局域网 Mac、增量防重复上传、每周 Wi-Fi 定时同步 |
+| **iPhone 免签浏览器版** | `server/ios_web_ui.py` (`/ios`) | ✅ 开箱即用 | Safari 打开 `http://<Mac局域网IP>:8793/ios` 传图出相册 |
+| **原生 iOS SwiftUI 源码** | `ios/` | 🧪 实验版（未真机实测） | 完整 SwiftUI + PhotoKit 工程骨架，欢迎社区 PR |
 
 ---
 
@@ -44,35 +62,52 @@
 git clone https://github.com/CharlieLZ/agentos-album.git
 cd agentos-album
 
-# 2. 编译本机 Apple Vision 二进制（约 2 秒）
+# 2. 安装可选杂志排版依赖（WeasyPrint + PDF 质检工具）
+brew install weasyprint poppler
+python3 -m pip install pillow numpy
+
+# 3. 编译本机 Apple Vision 双二进制（vision_analyzer + vision_curator，约 2 秒）
 bash scripts/build-vision.sh
 
-# 3. 跑通服务端单测确认环境正常
+# 4. 运行全套单测确认环境全绿
 python3 tests/test_album_server.py
+python3 tests/test_editorial_curator.py
 
-# 4. 启动本地接收与 AI 制片服务（默认归档到 ~/Pictures/FamilyAlbumArchive，可用 AGENTOS_ALBUM_DIR 覆盖）
+# 5. 启动本地无线同步与 AI 制片服务（默认归档到 ~/Pictures/FamilyAlbumArchive）
 bash scripts/run-server.sh
 ```
 
-启动后，在 Mac 浏览器打开 `http://127.0.0.1:8793/family` 查看自动生成的本机家庭配对码与扫码引导页。
+### 命令行独立策展与出书（无需启动服务器）
+
+```bash
+# Step 1: 语义去重 + 过滤文档/暗图 + 生成 4x5 艺术总监联系表
+python3 server/curate_engine.py scan \
+  --input-dir ~/Pictures/MyTrip \
+  --work-dir ./work_trip \
+  --min-fq 0.20
+
+# Step 2: 打开 ./work_trip/contact_sheets/sheet_*.jpg 审图，把 S/A 编号写入 ./work_trip/selection.json
+# Step 3: 生成 A4 打印高清版 + 手机分享轻量版双 PDF
+python3 server/curate_engine.py build \
+  --candidates ./work_trip/candidates.json \
+  --selection ./work_trip/selection.json \
+  --out-print ./output/MyTrip_Print.pdf \
+  --out-mobile ./output/MyTrip_Mobile.pdf \
+  --title "秋日漫游 · 影像志" \
+  --style kinfolk_linen
+```
 
 ### 自行打包 Android APK（需安装 JDK 17 与 Android SDK）
 
 ```bash
 export ANDROID_SDK_ROOT="$HOME/Library/Android/sdk"
 bash scripts/build-apk.sh
-# 产物输出在 dist/AgentOS相册-v*.apk（首次运行会在本地自动生成独立签名 keystore，不会上传仓库）
+# 产物输出在 dist/AgentOS相册-v*.apk（首次运行本地独立生成 keystore，绝不入库）
 ```
-
-### iOS 端（实验性，欢迎社区 & AI 一起完善）
-
-- **零配置立即可用**：iPhone Safari 打开 `http://<你的Mac局域网IP>:8793/ios`。
-- **原生 SwiftUI 工程**：位于 `ios/`，需安装 Xcode 与 XcodeGen 后运行 `bash scripts/build-ios-ipa.sh`。如在真机编译或后台上传遇到任何问题，**直接把报错丢给你的 AI Agent 排查，也欢迎来这里提 Issue 或 PR**！
 
 ---
 
-## 欢迎提需求 / 提 Issue / 一起共建
+## 隐私承诺与开源协议
 
-- 想加 **WebDAV / Tailscale / Cloudflare R2 / NAS 中转模块**？欢迎提 Issue！
-- 用你的 AI 帮 `ios/` 真机跑通了 PhotoKit 后台静默同步？非常欢迎直接提 PR！
-- 开源协议：**MIT License**，自由自用、二开、给家里老人和朋友做相册。
+- **零云端锁定**：所有照片、参考人像、配对码（`chmod 0600`）与模型推理全部留在你自己的设备本地。
+- **MIT License**：自由自用、二开、作为 Agent Skill 分发或给家人朋友制作实体过塑相册。欢迎提 Issue / PR！

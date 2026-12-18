@@ -7,3 +7,4 @@ android/build/
 android/*.keystore
 dist/
 server/vision_analyzer
+server/vision_curator

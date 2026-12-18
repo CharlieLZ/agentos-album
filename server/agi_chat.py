@@ -26,7 +26,10 @@ ALLOWED_ACTIONS = {
     "make_pdf", "make_collage", "make_video", "make_web",
     "scan_vision", "list_people", "rename_person", "search_photos", "stats", "help",
 }
-ALLOWED_STYLES = {"spring", "magazine", "polaroid", "minimal"}
+ALLOWED_STYLES = {
+    "spring", "magazine", "polaroid", "minimal",
+    "crimson_archive", "kinfolk_linen", "nordic_sage", "sunlit_apricot",
+}
 MAX_DAILY_LLM_CALLS = 60
 _LLM_CAP_LOCK = threading.Lock()
 _LLM_DAY_STATE = {"day": "", "count": 0}
