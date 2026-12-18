@@ -62,14 +62,15 @@ git clone https://github.com/CharlieLZ/agentos-album.git ~/.claude/skills/agento
 git clone https://github.com/CharlieLZ/agentos-album.git
 cd agentos-album
 
-# 2. 安装可选杂志排版依赖（WeasyPrint + PDF 质检工具）
+# 2. 安装 Python 依赖与杂志排版引擎（WeasyPrint + PDF 质检工具）
+python3 -m pip install -r requirements.txt
 brew install weasyprint poppler
-python3 -m pip install pillow numpy
 
 # 3. 编译本机 Apple Vision 双二进制（vision_analyzer + vision_curator，约 2 秒）
 bash scripts/build-vision.sh
 
-# 4. 运行全套单测确认环境全绿
+# 4. 运行环境体检与全套单测确认全绿
+python3 server/curate_engine.py doctor
 python3 tests/test_album_server.py
 python3 tests/test_editorial_curator.py
 
@@ -80,21 +81,28 @@ bash scripts/run-server.sh
 ### 命令行独立策展与出书（无需启动服务器）
 
 ```bash
-# Step 1: 语义去重 + 过滤文档/暗图 + 生成 4x5 艺术总监联系表
+# Step 1: 内容级去重 + 原生 .HEIC 支持 + 语义去重 + 生成 4x5 艺术总监联系表与选图模板
 python3 server/curate_engine.py scan \
   --input-dir ~/Pictures/MyTrip \
   --work-dir ./work_trip \
   --min-fq 0.20
 
-# Step 2: 打开 ./work_trip/contact_sheets/sheet_*.jpg 审图，把 S/A 编号写入 ./work_trip/selection.json
-# Step 3: 生成 A4 打印高清版 + 手机分享轻量版双 PDF
+# Step 2: 打开 ./work_trip/contact_sheets/sheet_*.jpg 审图，编辑 selection_template.json -> selection.json
+# Step 3: 生成 A4 打印高清版 + 手机分享轻量版双 PDF（支持 --lang auto|zh|en 自动中英双语版式）
 python3 server/curate_engine.py build \
   --candidates ./work_trip/candidates.json \
   --selection ./work_trip/selection.json \
   --out-print ./output/MyTrip_Print.pdf \
   --out-mobile ./output/MyTrip_Mobile.pdf \
   --title "秋日漫游 · 影像志" \
-  --style kinfolk_linen
+  --style kinfolk_linen \
+  --lang auto
+
+# Step 4: 一键栅格化封面与内页做视觉质检
+python3 server/curate_engine.py qa \
+  --pdf ./output/MyTrip_Mobile.pdf \
+  --out-dir ./work_trip/qa_pages \
+  --pages 4
 ```
 
 ### 自行打包 Android APK（需安装 JDK 17 与 Android SDK）

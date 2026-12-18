@@ -3,11 +3,11 @@
 AgentOS Album v2.0 · Apple Silicon Semantic Curator & Art-Director Contact Sheet Engine
 
 Implements the 5-Pass Local-First Curation Workflow:
-  1. Scan photo folder (+ optional stripped-EXIF landmark auto-orientation & local offline ID matching)
-  2. Run compiled Apple Neural Engine `vision_curator` (2048-dim VNFeaturePrint + FaceCaptureQuality + OCR/Doc)
+  1. Scan photo folder (+ content SHA-256 exact-copy dedup + HEIC support + optional offline ID/orientation pass)
+  2. Run compiled Apple Neural Engine `vision_curator` (auto-compiles on macOS if swiftc is present)
   3. Mean-centered L2-normalized greedy centroid semantic clustering (zero transitive chaining!)
-  4. Render numbered 4x5 Art-Director contact sheets (#001..#NNN, Q00..Q99) for human/AI visual grading (S / A / X)
-  5. Compile final S/A selections into Print + Mobile editorial magazine PDFs via `editorial_book.py`
+  4. Render numbered 4x5 Art-Director contact sheets (#001..#NNN, Q00..Q99) + starter selection_template.json
+  5. Compile final S/A selections into Print + Mobile editorial magazine PDFs & rasterize QA PNGs via `pdftoppm`
 
 100% local & privacy-first. Works with only Pillow + NumPy (+ macOS Vision); optionally uses InsightFace if installed.
 """
@@ -21,33 +21,63 @@ import datetime
 import hashlib
 import json
 import os
+import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 
 try:
-    from editorial_book import build_editorial_book
+    from editorial_book import HAS_PILLOW_HEIF, build_editorial_book, find_weasyprint_bin, open_image_safe
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from editorial_book import build_editorial_book
+    from editorial_book import HAS_PILLOW_HEIF, build_editorial_book, find_weasyprint_bin, open_image_safe
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp"}
 
 
 def open_upright_rgb(path: str, auto_rotate: int = 0) -> Image.Image:
-    with Image.open(path) as im:
-        im = ImageOps.exif_transpose(im)
-        if auto_rotate == 90:
-            im = im.transpose(Image.Transpose.ROTATE_270)
-        elif auto_rotate == 180:
-            im = im.transpose(Image.Transpose.ROTATE_180)
-        elif auto_rotate == 270:
-            im = im.transpose(Image.Transpose.ROTATE_90)
-        return im.convert("RGB").copy()
+    return open_image_safe(path, auto_rotate=auto_rotate)
+
+
+def compute_file_sha256(path: Path, chunk_size: int = 1024 * 1024) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fp:
+        while True:
+            chunk = fp.read(chunk_size)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()[:16]
+
+
+def ensure_vision_curator_bin(auto_compile: bool = True) -> Path | None:
+    """Return path to compiled vision_curator binary, auto-compiling on macOS if swiftc is available."""
+    server_dir = Path(__file__).resolve().parent
+    curator_bin = server_dir / "vision_curator"
+    curator_src = server_dir / "vision_curator.swift"
+    if curator_bin.is_file() and os.access(curator_bin, os.X_OK):
+        return curator_bin
+    if auto_compile and platform.system() == "Darwin" and curator_src.is_file() and shutil.which("swiftc"):
+        cmd = [
+            "swiftc", "-O",
+            "-framework", "Foundation",
+            "-framework", "Vision",
+            "-framework", "AppKit",
+            "-framework", "CoreGraphics",
+            "-framework", "CoreImage",
+            str(curator_src),
+            "-o", str(curator_bin),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        if proc.returncode == 0 and curator_bin.is_file():
+            os.chmod(curator_bin, 0o755)
+            return curator_bin
+    return None
 
 
 def load_ui_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -144,12 +174,6 @@ def cluster_semantic_moments(
 ) -> list[dict[str, Any]]:
     """
     Mean-centered L2-normalized greedy centroid clustering on Apple VNFeaturePrint vectors.
-
-    Why mean-centering + greedy centroid?
-      1. Apple VNFeaturePrint outputs are non-negative (ReLU), so raw cosine similarity averages ~0.62
-         even between unrelated scenes. Subtracting the dataset mean centers unrelated pairs near 0.0.
-      2. Greedy centroid clustering (seeded in descending aestheticScore order) avoids Union-Find's
-         transitive chaining bug, keeping distinct scenes separate while collapsing burst shots cleanly.
     """
     n = len(items)
     if n == 0:
@@ -166,8 +190,7 @@ def cluster_semantic_moments(
 
     centered = mat - mat.mean(axis=0, keepdims=True)
     norms = np.linalg.norm(centered, axis=1, keepdims=True)
-    # Handle degenerate identical-vector batches safely
-    zero_mask = (norms[:, 0] < 1e-6)
+    zero_mask = norms[:, 0] < 1e-6
     if np.any(zero_mask):
         centered[zero_mask] = mat[zero_mask]
         norms = np.linalg.norm(centered, axis=1, keepdims=True)
@@ -326,12 +349,6 @@ def _optional_face_analysis(
     match_threshold: float = 0.36,
     auto_orient: bool = False,
 ) -> tuple[dict[str, int], dict[str, list[str]], dict[str, float]]:
-    """
-    Optional local offline InsightFace (buffalo_l) pass:
-      - Repairs stripped-EXIF sideways/upside-down portraits via 5-point eye-to-mouth geometry.
-      - Matches faces against a local reference folder (<id_ref_dir>/<PersonName>/*.jpg or <PersonName>.jpg).
-    Gracefully returns empty dicts if insightface/cv2 is not installed.
-    """
     if not id_ref_dir and not auto_orient:
         return {}, {}, {}
     try:
@@ -431,11 +448,31 @@ def _optional_face_analysis(
 
 
 def _fallback_color_embedding(im: Image.Image) -> np.ndarray:
-    """Fallback lightweight visual descriptor when vision_curator binary is unavailable (e.g., non-macOS CI)."""
     tiny = im.resize((16, 16), Image.Resampling.BILINEAR)
     vec = np.asarray(tiny, dtype=np.float32).reshape(-1) / 255.0
     norm = float(np.linalg.norm(vec))
     return vec / max(1e-6, norm)
+
+
+def _write_starter_selection_template(representatives: list[dict[str, Any]], out_path: Path) -> str:
+    ranked = sorted(
+        representatives,
+        key=lambda r: (float(r.get("aestheticScore") or 0.0), float(r.get("maxFQ") or 0.0)),
+        reverse=True,
+    )
+    n = len(ranked)
+    s_count = max(1, min(6, round(n * 0.2)))
+    s_ids = sorted(int(r["cid"]) for r in ranked[:s_count])
+    a_ids = sorted(int(r["cid"]) for r in ranked[s_count:])
+    tpl = {
+        "_readme": "Starter template only! Visually inspect contact_sheets/sheet_*.jpg and remove blurry, blinking, ugly, or redundant IDs before running `build`.",
+        "S": s_ids,
+        "A": a_ids,
+        "notes": {},
+        "rotate_overrides": {},
+    }
+    out_path.write_text(json.dumps(tpl, ensure_ascii=False, indent=2), encoding="utf-8")
+    return str(out_path)
 
 
 def scan_and_curate(
@@ -446,7 +483,7 @@ def scan_and_curate(
     min_face_quality: float = 0.0,
     require_identified: bool = False,
 ) -> dict[str, Any]:
-    """Run Pass 1–3: scan folder, Apple Vision ANE analysis, semantic clustering, and render 4x5 contact sheets."""
+    """Run Pass 1–3: scan folder, exact byte dedup, Apple Vision ANE, semantic clustering, and 4x5 contact sheets."""
     in_root = Path(input_dir).expanduser().resolve()
     work = Path(work_dir).expanduser().resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -455,23 +492,35 @@ def scan_and_curate(
     if not files:
         return {"ok": False, "error": f"No images found in {in_root}"}
 
-    photo_records: list[dict[str, Any]] = []
+    dropped = collections.Counter()
+    seen_shas: dict[str, dict[str, Any]] = {}
     for p in files:
-        h = hashlib.sha256(str(p).encode("utf-8")).hexdigest()[:16]
-        photo_records.append({
-            "sha": h,
+        try:
+            content_sha = compute_file_sha256(p)
+        except Exception:
+            dropped["unreadable"] += 1
+            continue
+        taken_at = extract_taken_at(p)
+        if content_sha in seen_shas:
+            dropped["exact_file_duplicate"] += 1
+            if taken_at and taken_at < seen_shas[content_sha]["takenAt"]:
+                seen_shas[content_sha]["takenAt"] = taken_at
+            continue
+        seen_shas[content_sha] = {
+            "sha": content_sha,
             "fullPath": str(p),
             "originalName": p.name,
-            "takenAt": extract_taken_at(p),
-        })
+            "takenAt": taken_at,
+        }
 
+    photo_records = list(seen_shas.values())
     rotations, people_map, max_area_map = _optional_face_analysis(
         photo_records, id_ref_dir=id_ref_dir, auto_orient=auto_orient
     )
 
-    curator_bin = Path(__file__).resolve().parent / "vision_curator"
+    curator_bin = ensure_vision_curator_bin(auto_compile=True)
     vis_map: dict[str, dict[str, Any]] = {}
-    if curator_bin.is_file() and os.access(curator_bin, os.X_OK):
+    if curator_bin is not None:
         manifest_path = work / "vision_input.json"
         vis_out_path = work / "vision_output.json"
         manifest = [
@@ -484,7 +533,6 @@ def scan_and_curate(
             vis_list = json.loads(vis_out_path.read_text(encoding="utf-8"))
             vis_map = {v["sha"]: v for v in vis_list}
 
-    dropped = collections.Counter()
     kept_items: list[dict[str, Any]] = []
     vectors: list[np.ndarray] = []
 
@@ -559,14 +607,18 @@ def scan_and_curate(
     cand_path.write_text(json.dumps(representatives, ensure_ascii=False, indent=2), encoding="utf-8")
 
     sheets = render_contact_sheets(representatives, work / "contact_sheets")
+    tpl_path = _write_starter_selection_template(representatives, work / "selection_template.json")
     return {
         "ok": True,
-        "scanned": len(photo_records),
+        "scannedFiles": len(files),
+        "uniqueFiles": len(photo_records),
         "afterHardFilter": len(kept_items),
         "uniqueMoments": len(representatives),
         "dropped": dict(dropped),
         "candidatesJson": str(cand_path),
+        "selectionTemplateJson": tpl_path,
         "contactSheets": sheets,
+        "visionEngine": "apple_ane" if vis_map else "color_fallback",
         "usedAppleVision": bool(vis_map),
     }
 
@@ -578,21 +630,11 @@ def build_from_selection(
     out_mobile_pdf: str | None = None,
     title: str = "家庭典藏画册",
     subtitle: str = "",
-    epigraph: str = "时间会流逝，但被珍藏的瞬间永远发光。",
+    epigraph: str = "",
     edition_tag: str = "CURATED EDITION",
     style: str = "kinfolk_linen",
+    lang: str = "auto",
 ) -> dict[str, Any]:
-    """
-    Compile curated S/A selections from Art-Director review into final Print + Mobile PDFs.
-
-    selection.json format:
-      {
-        "S": [1, 5, 12],
-        "A": [2, 3, 7, 9],
-        "notes": {"1": "Optional caption note"},
-        "rotate_overrides": {"5": 90}
-      }
-    """
     cands = json.loads(Path(candidates_json).read_text(encoding="utf-8"))
     by_cid = {int(c["cid"]): c for c in cands}
     sel = json.loads(Path(selection_json).read_text(encoding="utf-8"))
@@ -626,14 +668,67 @@ def build_from_selection(
         epigraph=epigraph,
         edition_tag=edition_tag,
         style=style,
+        lang=lang,
     )
+
+
+def render_pdf_qa_pages(pdf_path: str, out_dir: str, max_pages: int = 4, dpi: int = 110) -> dict[str, Any]:
+    """Rasterize PDF pages to PNG via pdftoppm for visual Art-Director QA."""
+    pdftoppm = shutil.which("pdftoppm") or ("/opt/homebrew/bin/pdftoppm" if os.path.isfile("/opt/homebrew/bin/pdftoppm") else None)
+    if not pdftoppm:
+        return {"ok": False, "error": "pdftoppm not found (install via `brew install poppler`)"}
+    pdf = Path(pdf_path).expanduser().resolve()
+    if not pdf.is_file():
+        return {"ok": False, "error": f"PDF not found: {pdf}"}
+    out = Path(out_dir).expanduser().resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    prefix = str(out / "qa_page")
+    proc = subprocess.run(
+        [pdftoppm, "-png", "-r", str(dpi), "-f", "1", "-l", str(max(1, max_pages)), str(pdf), prefix],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if proc.returncode != 0:
+        return {"ok": False, "error": (proc.stderr or "pdftoppm failed")[-300:]}
+    pngs = sorted(str(p) for p in out.glob("qa_page*.png"))
+    return {"ok": True, "pdf": str(pdf), "pages": pngs}
+
+
+def run_doctor() -> dict[str, Any]:
+    """Report local environment readiness for AgentOS Album Curator."""
+    weasy = find_weasyprint_bin()
+    pdftoppm = shutil.which("pdftoppm") or ("/opt/homebrew/bin/pdftoppm" if os.path.isfile("/opt/homebrew/bin/pdftoppm") else None)
+    curator_bin = ensure_vision_curator_bin(auto_compile=False)
+    has_sips = os.path.isfile("/usr/bin/sips")
+    has_insightface = False
+    try:
+        import insightface  # type: ignore  # noqa: F401
+
+        has_insightface = True
+    except Exception:
+        has_insightface = False
+
+    return {
+        "ok": True,
+        "platform": platform.platform(),
+        "python": sys.version.split()[0],
+        "visionCuratorBin": str(curator_bin) if curator_bin else None,
+        "canAutoCompileVision": bool(platform.system() == "Darwin" and shutil.which("swiftc")),
+        "weasyprint": weasy,
+        "pdftoppm": pdftoppm,
+        "heicSupport": "pillow-heif" if HAS_PILLOW_HEIF else ("macos-sips" if has_sips else "none"),
+        "optionalInsightFace": has_insightface,
+    }
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="AgentOS Album v2.0 Semantic Curator CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_scan = sub.add_parser("scan", help="Scan folder -> Apple ANE Vision -> semantic clustering -> 4x5 contact sheets")
+    sub.add_parser("doctor", help="Check local dependencies (Vision, WeasyPrint, HEIC, pdftoppm, InsightFace)")
+
+    p_scan = sub.add_parser("scan", help="Scan folder -> exact dedup -> Apple ANE Vision -> semantic clustering -> 4x5 contact sheets")
     p_scan.add_argument("--input-dir", required=True, help="Directory of photos to curate")
     p_scan.add_argument("--work-dir", required=True, help="Directory for candidates.json and contact sheets")
     p_scan.add_argument("--id-ref-dir", default="", help="Optional local folder of portrait/ID references (never uploaded)")
@@ -648,12 +743,21 @@ def main() -> None:
     p_build.add_argument("--out-mobile", default="", help="Optional output path for compact mobile PDF")
     p_build.add_argument("--title", default="家庭典藏画册")
     p_build.add_argument("--subtitle", default="")
-    p_build.add_argument("--epigraph", default="时间会流逝，但被珍藏的瞬间永远发光。")
+    p_build.add_argument("--epigraph", default="")
     p_build.add_argument("--edition", default="CURATED EDITION")
     p_build.add_argument("--style", default="kinfolk_linen")
+    p_build.add_argument("--lang", default="auto", choices=["auto", "zh", "en"])
+
+    p_qa = sub.add_parser("qa", help="Rasterize PDF pages to PNG via pdftoppm for visual QA")
+    p_qa.add_argument("--pdf", required=True, help="Path to generated PDF")
+    p_qa.add_argument("--out-dir", required=True, help="Directory for rendered qa_page-*.png")
+    p_qa.add_argument("--pages", type=int, default=4, help="Number of pages from start to render")
+    p_qa.add_argument("--dpi", type=int, default=110)
 
     args = parser.parse_args()
-    if args.cmd == "scan":
+    if args.cmd == "doctor":
+        res = run_doctor()
+    elif args.cmd == "scan":
         res = scan_and_curate(
             input_dir=args.input_dir,
             work_dir=args.work_dir,
@@ -662,7 +766,7 @@ def main() -> None:
             min_face_quality=args.min_fq,
             require_identified=args.require_identified,
         )
-    else:
+    elif args.cmd == "build":
         res = build_from_selection(
             candidates_json=args.candidates,
             selection_json=args.selection,
@@ -673,7 +777,11 @@ def main() -> None:
             epigraph=args.epigraph,
             edition_tag=args.edition,
             style=args.style,
+            lang=args.lang,
         )
+    else:
+        res = render_pdf_qa_pages(args.pdf, args.out_dir, max_pages=args.pages, dpi=args.dpi)
+
     print(json.dumps(res, ensure_ascii=False, indent=2))
     if not res.get("ok"):
         raise SystemExit(1)

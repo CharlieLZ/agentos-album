@@ -1,0 +1,6 @@
+# Optional local offline face recognition & stripped-EXIF landmark auto-orientation
+# Install only if you want `--id-ref-dir` person matching or `--auto-orient`
+insightface>=0.7.3
+onnxruntime>=1.17.0
+opencv-python-headless>=4.9.0
+pillow-heif>=0.16.0

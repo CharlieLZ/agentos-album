@@ -132,8 +132,16 @@ def _local_parse_intent(message: str, devices: list[str], people: list[str], tag
         "rename_to": "",
     }
 
-    # Style detection
-    if any(k in msg for k in ("拍立得", "复古", "polaroid")):
+    # Style detection (supports both v1 legacy styles and v2 editorial magazine themes)
+    if any(k in low for k in ("kinfolk", "亚麻", "linen")):
+        intent["style"] = "kinfolk_linen"
+    elif any(k in low for k in ("北欧", "森系", "森境", "nordic", "sage")):
+        intent["style"] = "nordic_sage"
+    elif any(k in low for k in ("绘本", "暖阳", "成长", "apricot", "sunlit")):
+        intent["style"] = "sunlit_apricot"
+    elif any(k in low for k in ("赤金", "岁华", "典藏", "crimson")):
+        intent["style"] = "crimson_archive"
+    elif any(k in msg for k in ("拍立得", "复古", "polaroid")):
         intent["style"] = "polaroid"
     elif any(k in msg for k in ("杂志", "暖白", "温情", "温馨", "画册", "magazine")):
         intent["style"] = "magazine"

@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from agi_chat import handle_agi_chat
 from auth_config import load_or_create_family_token
 from db_backup import create_verified_db_backup
+from editorial_book import find_weasyprint_bin
 from ios_web_ui import generate_apple_touch_icon_png, render_family_hub_html, render_ios_pwa_html
 from photo_store import AlbumStore, DEFAULT_ARCHIVE_ROOT
 from vision_pipeline import analyze_pending_batch
@@ -205,7 +206,8 @@ def make_handler(store: AlbumStore, token: str, port: int) -> type[BaseHTTPReque
             self._send_json(200, {
                 "ok": True,
                 "service": "agentos-album-mac",
-                "version": "1.0.2",
+                "version": "2.0.0",
+                "pdfEngine": "weasyprint" if find_weasyprint_bin() else "pil",
                 "host": hostname,
                 "lanIp": ip,
                 "port": port,
@@ -401,7 +403,7 @@ def run_server(
         start_background_maintenance(store)
     httpd = ThreadingHTTPServer((host, port), make_handler(store, active_token, port))
     ip = get_lan_ip()
-    print(f"[album_server] AgentOS相册 Mac 服务端 v1.0.2 已启动: http://{ip}:{port} (UDP发现:{DISCOVERY_PORT})", flush=True)
+    print(f"[album_server] AgentOS相册 Mac 服务端 v2.0.0 已启动: http://{ip}:{port} (UDP发现:{DISCOVERY_PORT})", flush=True)
     print(f"[album_server] 固定相册归档目录: {store.root}", flush=True)
     return httpd
 

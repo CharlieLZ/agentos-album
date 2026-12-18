@@ -5,6 +5,8 @@ AgentOS Album v2.0 · Collector's Magazine Editorial Photobook Engine (WeasyPrin
 Features:
   - 100% Zero-Crop exact mm aspect-ratio DP row & spread planner on A4 (210mm x 297mm)
   - 4 curated editorial themes: crimson_archive, kinfolk_linen, nordic_sage, sunlit_apricot
+  - Native iPhone HEIC/HEIF support (pillow-heif if installed, or macOS native `sips` fallback)
+  - Bilingual (auto-detects Chinese vs English from title, or explicit --lang zh|en)
   - External minimalist serif/sans captions below each plate (never stamps text boxes onto faces)
   - Zero-overflow flexbox guardrails so long captions never push photos past page margins
   - Gentle darkroom tone polish (soft shadow lift + subtle contrast/color/sharpness refinement)
@@ -15,8 +17,8 @@ from __future__ import annotations
 
 import argparse
 import html
-import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -25,9 +27,18 @@ from typing import Any
 
 from PIL import Image, ImageEnhance, ImageOps
 
+try:
+    import pillow_heif  # type: ignore
+
+    pillow_heif.register_heif_opener()
+    HAS_PILLOW_HEIF = True
+except Exception:
+    HAS_PILLOW_HEIF = False
+
 EDITORIAL_THEMES: dict[str, dict[str, str]] = {
     "crimson_archive": {
         "name": "岁华典藏 · 杂志赤金版",
+        "name_en": "Crimson Archive Edition",
         "paper": "#FAF6F0",
         "ink": "#231B18",
         "muted": "#826F64",
@@ -40,6 +51,7 @@ EDITORIAL_THEMES: dict[str, dict[str, str]] = {
     },
     "kinfolk_linen": {
         "name": "暖白画册 · Kinfolk 亚麻版",
+        "name_en": "Kinfolk Linen Edition",
         "paper": "#FAF8F4",
         "ink": "#1F1D1A",
         "muted": "#7A7368",
@@ -52,6 +64,7 @@ EDITORIAL_THEMES: dict[str, dict[str, str]] = {
     },
     "nordic_sage": {
         "name": "北欧森境 · 极简画廊版",
+        "name_en": "Nordic Sage Gallery Edition",
         "paper": "#F7F8F5",
         "ink": "#1D2622",
         "muted": "#6B7870",
@@ -64,6 +77,7 @@ EDITORIAL_THEMES: dict[str, dict[str, str]] = {
     },
     "sunlit_apricot": {
         "name": "暖阳童趣 · 成长绘本版",
+        "name_en": "Sunlit Apricot Monograph",
         "paper": "#FCF8F2",
         "ink": "#222733",
         "muted": "#777B86",
@@ -82,6 +96,9 @@ LEGACY_STYLE_TO_EDITORIAL: dict[str, str] = {
     "minimal": "nordic_sage",
     "polaroid": "sunlit_apricot",
 }
+
+MONTH_ABBR_EN = ["", "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
 def find_weasyprint_bin() -> str | None:
@@ -102,6 +119,48 @@ def resolve_editorial_style(style: str) -> str:
     return LEGACY_STYLE_TO_EDITORIAL.get(key, "kinfolk_linen")
 
 
+def resolve_lang(lang: str, title: str) -> str:
+    low = (lang or "auto").strip().lower()
+    if low in ("zh", "en"):
+        return low
+    return "zh" if CJK_RE.search(title or "") else "en"
+
+
+def open_image_safe(path: str, auto_rotate: int = 0) -> Image.Image:
+    """
+    Open any supported image (including iPhone .HEIC/.HEIF on macOS via native `sips`
+    when pillow-heif is not installed), apply EXIF transpose + non-destructive CW rotation.
+    """
+    ext = Path(path).suffix.lower()
+    im: Image.Image | None = None
+    try:
+        with Image.open(path) as raw:
+            im = ImageOps.exif_transpose(raw).convert("RGB").copy()
+    except Exception:
+        if ext in (".heic", ".heif") and os.path.isfile("/usr/bin/sips"):
+            with tempfile.TemporaryDirectory(prefix="agentos_heic_") as td:
+                tmp_jpg = os.path.join(td, "converted.jpg")
+                proc = subprocess.run(
+                    ["/usr/bin/sips", "-s", "format", "jpeg", path, "--out", tmp_jpg],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                if proc.returncode == 0 and os.path.exists(tmp_jpg):
+                    with Image.open(tmp_jpg) as raw:
+                        im = ImageOps.exif_transpose(raw).convert("RGB").copy()
+        if im is None:
+            raise
+
+    if auto_rotate == 90:
+        im = im.transpose(Image.Transpose.ROTATE_270)
+    elif auto_rotate == 180:
+        im = im.transpose(Image.Transpose.ROTATE_180)
+    elif auto_rotate == 270:
+        im = im.transpose(Image.Transpose.ROTATE_90)
+    return im
+
+
 def open_and_polish(
     path: str,
     auto_rotate: int,
@@ -110,32 +169,24 @@ def open_and_polish(
     out_jpg: str,
     polish: bool = True,
 ) -> tuple[int, int]:
-    """Open upright photo (EXIF + non-destructive CW rotation) and apply gentle darkroom polish."""
-    with Image.open(path) as im:
-        im = ImageOps.exif_transpose(im)
-        if auto_rotate == 90:
-            im = im.transpose(Image.Transpose.ROTATE_270)
-        elif auto_rotate == 180:
-            im = im.transpose(Image.Transpose.ROTATE_180)
-        elif auto_rotate == 270:
-            im = im.transpose(Image.Transpose.ROTATE_90)
-        im = im.convert("RGB")
-        w, h = im.size
-        if max(w, h) > max_side:
-            sc = max_side / float(max(w, h))
-            im = im.resize((max(32, int(w * sc)), max(32, int(h * sc))), Image.Resampling.LANCZOS)
-        if polish:
-            gray = im.convert("L")
-            hist = gray.histogram()
-            total_px = max(1, im.width * im.height)
-            mean_l = sum(i * c for i, c in enumerate(hist)) / total_px
-            if mean_l < 98.0:
-                im = ImageEnhance.Brightness(im).enhance(min(1.16, 108.0 / max(55.0, mean_l)))
-            im = ImageEnhance.Contrast(im).enhance(1.05)
-            im = ImageEnhance.Color(im).enhance(1.04)
-            im = ImageEnhance.Sharpness(im).enhance(1.06)
-        im.save(out_jpg, "JPEG", quality=jpeg_quality, optimize=True)
-        return im.width, im.height
+    """Open upright photo (EXIF + HEIC-safe + CW rotation) and apply gentle darkroom polish."""
+    im = open_image_safe(path, auto_rotate=auto_rotate)
+    w, h = im.size
+    if max(w, h) > max_side:
+        sc = max_side / float(max(w, h))
+        im = im.resize((max(32, int(w * sc)), max(32, int(h * sc))), Image.Resampling.LANCZOS)
+    if polish:
+        gray = im.convert("L")
+        hist = gray.histogram()
+        total_px = max(1, im.width * im.height)
+        mean_l = sum(i * c for i, c in enumerate(hist)) / total_px
+        if mean_l < 98.0:
+            im = ImageEnhance.Brightness(im).enhance(min(1.16, 108.0 / max(55.0, mean_l)))
+        im = ImageEnhance.Contrast(im).enhance(1.05)
+        im = ImageEnhance.Color(im).enhance(1.04)
+        im = ImageEnhance.Sharpness(im).enhance(1.06)
+    im.save(out_jpg, "JPEG", quality=jpeg_quality, optimize=True)
+    return im.width, im.height
 
 
 def _aspect_ratio(photo: dict[str, Any]) -> float:
@@ -143,7 +194,7 @@ def _aspect_ratio(photo: dict[str, Any]) -> float:
 
 
 def _caption_html(photo: dict[str, Any]) -> str:
-    d = str(photo.get("takenAt") or "")[:10].replace("-", ".")
+    d = str(photo.get("takenAt") or "")[:10].replace("-", ".").replace(":", ".")
     labels = photo.get("peopleLabels") or photo.get("tagsZh") or []
     note = str(photo.get("curatorNote") or "").strip()
     left = html.escape(d)
@@ -151,6 +202,17 @@ def _caption_html(photo: dict[str, Any]) -> str:
     if note:
         right = f"{right} — {html.escape(note)}" if right else html.escape(note)
     return f'<div class="cap"><span class="cap-d">{left}</span><span class="cap-p">{right}</span></div>'
+
+
+def _format_month_ribbon(ym: str, lang: str) -> str:
+    parts = ym.replace(":", "-").split("-")
+    if len(parts) == 2 and parts[1].isdigit():
+        m_int = int(parts[1])
+        if 1 <= m_int <= 12:
+            if lang == "en":
+                return f"{MONTH_ABBR_EN[m_int]} {parts[0]}"
+            return f"{parts[0]}年{m_int}月"
+    return ym
 
 
 def plan_editorial_spreads(photos: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
@@ -273,6 +335,7 @@ def _render_single_pdf(
     epigraph: str,
     edition_tag: str,
     theme: dict[str, str],
+    lang: str,
     date_span: str,
     max_side: int,
     jpeg_quality: int,
@@ -363,6 +426,9 @@ def _render_single_pdf(
                 "</div>"
             )
 
+        footer_theme_label = theme["name_en"] if lang == "en" else theme["name"]
+        html_lang = "en" if lang == "en" else "zh-CN"
+
         cover_html = f"""
         <section class="page cover-page">
           <div class="cover-top">
@@ -386,7 +452,7 @@ def _render_single_pdf(
         inner_html_parts: list[str] = []
         for pidx, prows in enumerate(pages_plan, 1):
             p_dates = [
-                str(p.get("takenAt") or "")[:10].replace("-", ".")
+                str(p.get("takenAt") or "")[:10].replace("-", ".").replace(":", ".")
                 for r in prows
                 for p in r["photos"]
                 if p.get("takenAt")
@@ -417,8 +483,7 @@ def _render_single_pdf(
             rows_html: list[str] = []
             for ri, r in enumerate(prows):
                 if r["show_rib"] and r["ym"]:
-                    parts = r["ym"].split("-")
-                    m_lbl = f"{parts[0]}年{int(parts[1])}月" if len(parts) == 2 and parts[1].isdigit() else r["ym"]
+                    m_lbl = _format_month_ribbon(r["ym"], lang)
                     rows_html.append(f'<div class="month-rib"><span>{html.escape(m_lbl)}</span><i class="rib-line"></i></div>')
                 rh = r["rh"] * scale_h
                 batch = r["photos"]
@@ -448,14 +513,14 @@ def _render_single_pdf(
                 {"".join(rows_html)}
               </div>
               <footer class="p-ftr">
-                <span>{html.escape(theme["name"])}</span>
+                <span>{html.escape(footer_theme_label)}</span>
                 <span class="p-num">{pidx:02d} / {total_inner:02d}</span>
               </footer>
             </section>
             """)
 
         doc = f"""<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8" />
+<html lang="{html_lang}"><head><meta charset="utf-8" />
 <style>
   @page {{
     size: 210mm 297mm;
@@ -519,7 +584,7 @@ def _render_single_pdf(
     font-family: "Songti SC", "STSong", "Noto Serif CJK SC", "Hiragino Mincho ProN", Georgia, serif;
     font-size: 27pt;
     font-weight: 600;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
     line-height: 1.25;
     color: {theme['cover_ink']};
   }}
@@ -540,7 +605,7 @@ def _render_single_pdf(
     font-family: "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif;
     font-size: 9.8pt;
     color: {theme['cover_sub']};
-    letter-spacing: 0.05em;
+    letter-spacing: 0.04em;
   }}
   .cover-foot {{
     display: flex;
@@ -570,7 +635,7 @@ def _render_single_pdf(
     font-family: "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif;
     font-size: 10.2pt;
     font-weight: 600;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
     color: {theme['ink']};
   }}
   .p-span {{
@@ -692,9 +757,10 @@ def build_editorial_book(
     out_mobile_pdf: str | None = None,
     title: str = "家庭典藏画册",
     subtitle: str = "",
-    epigraph: str = "时间会流逝，但被珍藏的瞬间永远发光。",
+    epigraph: str = "",
     edition_tag: str = "CURATED EDITION",
     style: str = "kinfolk_linen",
+    lang: str = "auto",
     polish: bool = True,
     print_max_side: int = 1700,
     print_quality: int = 88,
@@ -710,22 +776,35 @@ def build_editorial_book(
 
     theme_key = resolve_editorial_style(style)
     theme = EDITORIAL_THEMES[theme_key]
+    resolved_lang = resolve_lang(lang, title)
+
     ordered = sorted(
         photos,
         key=lambda p: (str(p.get("takenAt") or "9999"), str(p.get("originalName") or p.get("fullPath") or "")),
     )
-    dates = [str(p.get("takenAt") or "")[:10].replace("-", ".") for p in ordered if p.get("takenAt")]
-    date_span = f"{dates[0]} — {dates[-1]}" if len(dates) >= 2 else (dates[0] if dates else "ARCHIVE")
-    final_sub = subtitle or f"共精选 {len(ordered)} 张典藏画幅 · {date_span}"
+    dates = [str(p.get("takenAt") or "")[:10].replace("-", ".").replace(":", ".") for p in ordered if p.get("takenAt")]
+    date_span = (
+        f"{dates[0]} — {dates[-1]}"
+        if len(dates) >= 2 and dates[0] != dates[-1]
+        else (dates[0] if dates else "ARCHIVE")
+    )
+
+    if resolved_lang == "en":
+        final_sub = subtitle or f"{len(ordered)} Curated Plates · {date_span}"
+        final_epi = epigraph or "Moments pass quickly; the frames we keep stay warm forever."
+    else:
+        final_sub = subtitle or f"共精选 {len(ordered)} 张典藏画幅 · {date_span}"
+        final_epi = epigraph or "时间会流逝，但被珍藏的瞬间永远发光。"
 
     p_pages, p_mb = _render_single_pdf(
         ordered=ordered,
         out_pdf=out_print_pdf,
         title=title,
         subtitle=final_sub,
-        epigraph=epigraph,
+        epigraph=final_epi,
         edition_tag=edition_tag,
         theme=theme,
+        lang=resolved_lang,
         date_span=date_span,
         max_side=print_max_side,
         jpeg_quality=print_quality,
@@ -736,8 +815,9 @@ def build_editorial_book(
     result: dict[str, Any] = {
         "ok": True,
         "title": title,
+        "lang": resolved_lang,
         "style": theme_key,
-        "themeName": theme["name"],
+        "themeName": theme["name_en"] if resolved_lang == "en" else theme["name"],
         "photoCount": len(ordered),
         "pages": p_pages,
         "dateSpan": date_span,
@@ -751,9 +831,10 @@ def build_editorial_book(
             out_pdf=out_mobile_pdf,
             title=title,
             subtitle=final_sub,
-            epigraph=epigraph,
+            epigraph=final_epi,
             edition_tag=edition_tag,
             theme=theme,
+            lang=resolved_lang,
             date_span=date_span,
             max_side=mobile_max_side,
             jpeg_quality=mobile_quality,
@@ -773,9 +854,10 @@ def main() -> None:
     parser.add_argument("--out-mobile", default="", help="Optional output path for compact mobile PDF")
     parser.add_argument("--title", default="家庭典藏画册", help="Photobook cover title")
     parser.add_argument("--subtitle", default="", help="Optional cover subtitle")
-    parser.add_argument("--epigraph", default="时间会流逝，但被珍藏的瞬间永远发光。", help="Optional cover epigraph")
+    parser.add_argument("--epigraph", default="", help="Optional cover epigraph")
     parser.add_argument("--edition", default="CURATED EDITION", help="Cover header tag")
     parser.add_argument("--style", default="kinfolk_linen", choices=sorted(list(EDITORIAL_THEMES.keys()) + list(LEGACY_STYLE_TO_EDITORIAL.keys())))
+    parser.add_argument("--lang", default="auto", choices=["auto", "zh", "en"], help="Typography & ribbon language")
     parser.add_argument("--no-polish", action="store_true", help="Disable gentle darkroom tone polish")
     args = parser.parse_args()
 
@@ -789,6 +871,7 @@ def main() -> None:
         epigraph=args.epigraph,
         edition_tag=args.edition,
         style=args.style,
+        lang=args.lang,
         polish=not args.no_polish,
     )
     print(json.dumps(res, ensure_ascii=False, indent=2))

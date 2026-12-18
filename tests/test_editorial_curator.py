@@ -29,6 +29,8 @@ from curate_engine import (  # noqa: E402
     cluster_semantic_moments,
     is_document_or_screenshot,
     render_contact_sheets,
+    render_pdf_qa_pages,
+    run_doctor,
     scan_and_curate,
 )
 from editorial_book import build_editorial_book, find_weasyprint_bin  # noqa: E402
@@ -99,8 +101,9 @@ class TestEditorialCuratorV2(unittest.TestCase):
             work_dir = root / "work"
             out_dir = root / "out"
 
-            # Create 5 varied natural-gradient synthetic photos + 1 screenshot that should be filtered out
+            # Create 5 varied natural-gradient synthetic photos + 1 exact duplicate + 1 screenshot
             _make_scene_image(in_dir / "photo_01.jpg", (900, 600), (130, 178, 225), (85, 130, 72), 11)
+            (in_dir / "photo_01_copy.jpg").write_bytes((in_dir / "photo_01.jpg").read_bytes())
             _make_scene_image(in_dir / "photo_02.jpg", (600, 900), (235, 158, 112), (96, 74, 58), 23)
             _make_scene_image(in_dir / "photo_03.jpg", (800, 600), (102, 145, 198), (190, 165, 120), 37)
             _make_scene_image(in_dir / "photo_04.jpg", (640, 860), (168, 185, 210), (70, 108, 86), 53)
@@ -109,8 +112,10 @@ class TestEditorialCuratorV2(unittest.TestCase):
 
             scan_res = scan_and_curate(str(in_dir), str(work_dir), min_face_quality=0.0)
             self.assertTrue(scan_res["ok"], f"scan_and_curate failed: {scan_res}")
+            self.assertEqual(scan_res["dropped"].get("exact_file_duplicate", 0), 1)
             self.assertGreaterEqual(scan_res["uniqueMoments"], 3)
             self.assertGreaterEqual(scan_res["dropped"].get("doc_or_screenshot", 0), 1)
+            self.assertTrue(Path(scan_res["selectionTemplateJson"]).exists())
             self.assertTrue(scan_res["contactSheets"])
             self.assertTrue(Path(scan_res["contactSheets"][0]).exists())
 
@@ -175,6 +180,41 @@ class TestEditorialCuratorV2(unittest.TestCase):
             self.assertTrue(res_pil["ok"])
             self.assertEqual(res_pil["engine"], "pil")
             self.assertTrue((store.root / res_pil["creation"]["relFile"]).read_bytes().startswith(b"%PDF-"))
+
+    def test_doctor_bilingual_and_single_photo_edge_case(self) -> None:
+        doc = run_doctor()
+        self.assertTrue(doc["ok"])
+        self.assertIn("heicSupport", doc)
+        if not find_weasyprint_bin():
+            return
+        with tempfile.TemporaryDirectory(prefix="agentos_en_edge_") as td:
+            root = Path(td)
+            img_path = root / "solo.jpg"
+            _make_scene_image(img_path, (960, 640), (110, 160, 210), (92, 125, 76), 77)
+            pdf_out = str(root / "solo_en.pdf")
+            res = build_editorial_book(
+                photos=[{
+                    "sha": "solo1",
+                    "fullPath": str(img_path),
+                    "originalName": "solo.jpg",
+                    "takenAt": "2026-10-18 15:30:00",
+                    "tier": "S",
+                    "peopleLabels": ["Kyoto", "Autumn"],
+                    "curatorNote": "Golden hour walk by the river with an intentionally very long editorial caption",
+                }],
+                out_print_pdf=pdf_out,
+                title="Autumn in Kyoto",
+                style="nordic_sage",
+                lang="auto",
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["lang"], "en")
+            self.assertEqual(res["pages"], 2)
+            self.assertTrue(Path(pdf_out).read_bytes().startswith(b"%PDF-"))
+            if doc.get("pdftoppm"):
+                qa = render_pdf_qa_pages(pdf_out, str(root / "qa"), max_pages=2)
+                self.assertTrue(qa["ok"])
+                self.assertEqual(len(qa["pages"]), 2)
 
 
 if __name__ == "__main__":

@@ -5,9 +5,17 @@ description: Local-first AI photo curation and collector's magazine photobook de
 
 # AgentOS Album Curator (`agentos-album-curator`)
 
-Turn hundreds or thousands of messy phone photos into **collector-grade, zero-crop A4 magazine photobooks** — 100% locally, with zero cloud uploads and zero paid API fees.
+Turn hundreds or thousands of messy phone photos (including iPhone `.HEIC`) into **collector-grade, zero-crop A4 magazine photobooks** — 100% locally, with zero cloud uploads and zero paid API fees.
 
 This skill encodes a battle-tested **5-Pass Local-First Art-Director Pipeline** backed by the scripts in this repository (`server/vision_curator.swift`, `server/curate_engine.py`, `server/editorial_book.py`).
+
+## Path Resolution (Important When Installed as a Global Skill)
+
+All scripts and reference guides live relative to the directory containing this `SKILL.md` file. Before running commands from an arbitrary user photo folder, set `SKILL_DIR` to the parent directory of this `SKILL.md` (for example `~/.claude/skills/agentos-album-curator` or the cloned repo root):
+
+```bash
+export SKILL_DIR="<path-to-directory-containing-this-SKILL.md>"
+```
 
 ## Privacy & Safety Guardrails (Always Enforce)
 
@@ -15,31 +23,32 @@ This skill encodes a battle-tested **5-Pass Local-First Art-Director Pipeline** 
 2. **Non-Destructive Originals**: Never overwrite, rotate in-place, or delete original camera files. Record orientation fixes as metadata (`autoRotate: 0 | 90 | 180 | 270`) and apply them only when rendering contact sheets or final PDFs.
 3. **Zero Fabrication**: If face recognition cannot confidently identify a person, surface the ambiguous cluster to the user for human confirmation before labeling.
 
-## Prerequisites Check
+## Prerequisites & Environment Doctor
 
-Before running the pipeline on macOS (Apple Silicon recommended):
+Run the built-in environment doctor first:
 
 ```bash
-# 1. Compile local Apple Neural Engine binaries (takes ~2s)
-bash scripts/build-vision.sh
+python3 "$SKILL_DIR/server/curate_engine.py" doctor
+```
 
-# 2. Verify Python (Pillow + NumPy) and WeasyPrint CLI
-python3 -c "import PIL, numpy; print('Python OK')"
-which weasyprint || brew install weasyprint
+If anything is missing on macOS:
 
-# Optional: Install poppler for PDF-to-PNG visual QA (`pdftoppm`)
-which pdftoppm || brew install poppler
-
-# Optional: Local offline face recognition & stripped-EXIF landmark rotation fix
-# python3 -m pip install insightface onnxruntime opencv-python-headless
+```bash
+python3 -m pip install -r "$SKILL_DIR/requirements.txt"
+brew install weasyprint poppler
+bash "$SKILL_DIR/scripts/build-vision.sh"   # Note: `scan` also auto-compiles vision_curator on macOS if swiftc exists
+# Optional local offline face ID & stripped-EXIF landmark rotation repair:
+# python3 -m pip install -r "$SKILL_DIR/requirements-face-id.txt"
 ```
 
 ## The 5-Pass Art-Director Workflow
 
-### Pass 1 & 2: Scan, Orientation Check & Apple Neural Engine Analysis
+### Pass 1 & 2: Scan, Exact Dedup, HEIC Handling & Apple Neural Engine Analysis
 
-Run `server/curate_engine.py scan` on the source photo folder. It executes:
-- **Document & Screenshot Culling**: Filters screenshots, receipts, IDs, and text-heavy cards via Vision scene tags + fast zh/en OCR while preserving portraits that happen to have background signs.
+Run `curate_engine.py scan` on the source photo folder. It automatically performs:
+- **Exact File Content Dedup**: Computes file SHA-256 before inference so identical copies across subfolders are collapsed cleanly.
+- **Native `.HEIC` Support**: Uses `pillow-heif` if installed, or macOS built-in `/usr/bin/sips` fallback seamlessly.
+- **Document & Screenshot Culling**: Filters screenshots, receipts, IDs, and text-heavy cards via Vision scene tags + fast zh/en OCR while keeping portraits that happen to have background signs.
 - **Apple Silicon Neural Engine Analysis (`vision_curator`)**: Extracts `VNGenerateImageFeaturePrintRequest` (2048-dim semantic scene embeddings), `VNDetectFaceCaptureQualityRequest` (aesthetic portrait quality `0.00–1.00`), scene tags, and OCR counts at ~17–20 img/s.
 - **Optional Offline Face Matching & Rotation Repair**: Pass `--id-ref-dir` (`<dir>/<PersonName>/*.jpg`) and `--auto-orient` to match family members locally via InsightFace `buffalo_l` and detect stripped-EXIF sideways/upside-down portraits (common from messaging apps).
 
@@ -48,10 +57,10 @@ Run `server/curate_engine.py scan` on the source photo folder. It executes:
 Inside `scan`, `cluster_semantic_moments()` runs **mean-centered, L2-normalized greedy centroid clustering** (never raw cosine + Union-Find, which causes transitive chaining on ReLU feature prints):
 - Collapses multi-shot bursts, slight camera shifts, zooms, and re-saved messaging copies into a single micro-moment cluster.
 - Elects the highest-aesthetic frame per micro-moment (`maxFaceQuality` + sharpness + group balance).
-- Renders numbered **4×5 Art-Director Contact Sheets** (`#001..#NNN`, `Q00..Q99`, date, cluster size, people labels).
+- Renders numbered **4×5 Art-Director Contact Sheets** (`#001..#NNN`, `Q00..Q99`, date, cluster size, people labels) and generates a starter `selection_template.json`.
 
 ```bash
-python3 server/curate_engine.py scan \
+python3 "$SKILL_DIR/server/curate_engine.py" scan \
   --input-dir ~/Pictures/MyPhotos \
   --work-dir ./work_curate \
   --min-fq 0.22
@@ -69,7 +78,7 @@ python3 server/curate_engine.py scan \
    - **`A` (Keeper)**: Clear, pleasant, distinct scene that advances the timeline.
    - **`X` (Reject)**: Closed eyes, unflattering candid face, motion blur, dark/grainy indoor smear, messy background, near-duplicate of another keeper on the same day, or accidental screenshot/document.
 3. **Target Elite Keeper Rate**: Aim for **15%–25%** of raw input photos (e.g., 600 raw photos → 100–150 unique moments → 70–100 elite plates). Be ruthless: a tight 18-plate magazine feels priceless; a bloated 90-plate dump feels cheap.
-4. Save your curation picks to `./work_curate/selection.json`:
+4. Edit `./work_curate/selection_template.json` into `./work_curate/selection.json`:
 
 ```json
 {
@@ -87,19 +96,19 @@ python3 server/curate_engine.py scan \
 
 ### Pass 5: Collector's Magazine Editorial Render & Visual QA
 
-Compile **Print-Quality A4 PDF** (`1700px @ Q88`) + **Compact Mobile Sharing PDF** (`1050px @ Q76`) in one command:
+Compile **Print-Quality A4 PDF** (`1700px @ Q88`) + **Compact Mobile Sharing PDF** (`1050px @ Q76`) in one command. Language (`--lang auto|zh|en`) auto-detects Chinese vs. English month ribbons and captions from `--title`:
 
 ```bash
-python3 server/curate_engine.py build \
+python3 "$SKILL_DIR/server/curate_engine.py" build \
   --candidates ./work_curate/candidates.json \
   --selection ./work_curate/selection.json \
   --out-print ./output/Family_Archive_Print.pdf \
   --out-mobile ./output/Family_Archive_Mobile.pdf \
   --title "时光典藏 · 家庭影像志" \
   --subtitle "精选典藏画幅 · 零裁剪原比例排版" \
-  --epigraph "时间会流逝，但被珍藏的瞬间永远发光。" \
   --edition "VOL. 01 · ARCHIVE EDITION" \
-  --style kinfolk_linen
+  --style kinfolk_linen \
+  --lang auto
 ```
 
 Available editorial themes (see [references/editorial-design-guide.md](references/editorial-design-guide.md) for palettes and typography):
@@ -110,10 +119,13 @@ Available editorial themes (see [references/editorial-design-guide.md](reference
 
 #### Mandatory Visual Page-by-Page QA
 
-After generating the PDF, rasterize key pages (at minimum Cover + Page 2 + any dense spread + last page) and inspect them visually before delivering to the user:
+After generating the PDF, rasterize key pages with the built-in `qa` command and inspect the PNGs visually before delivering to the user:
 
 ```bash
-pdftoppm -png -r 110 -f 1 -l 4 ./output/Family_Archive_Mobile.pdf ./work_curate/qa_page
+python3 "$SKILL_DIR/server/curate_engine.py" qa \
+  --pdf ./output/Family_Archive_Mobile.pdf \
+  --out-dir ./work_curate/qa_pages \
+  --pages 4
 ```
 
 Verify every checked page passes all 5 Art-Director gates:
